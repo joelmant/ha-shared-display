@@ -1,5 +1,5 @@
 /*
- * Bedside Clock - a configurable Home Assistant dashboard strategy for Echo Show displays (The Stock Pot's Echo Dashboard).
+ * Shared Display - a configurable Home Assistant dashboard strategy for shared displays.
  * Usage (dashboard raw config):
  *   strategy:
  *     type: custom:shared-display
@@ -69,7 +69,7 @@ const DEFAULT_CONFIG = {
   page_order: [], // the order of the pages in the navbar, the wizard and when swiping; pages missing from it follow in the default order
   dashboard_path: "",
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
-  kiosk: { hide_header: true, header_users: "" }, // hide the Home Assistant header (kiosk-mode), only on screens as narrow as an Echo
+  kiosk: { hide_header: true, header_users: "" }, // hide the Home Assistant header (kiosk-mode), only on small screens
   navbar: { light_entity: "", hide: false, shortcuts: [] }, // hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
@@ -294,7 +294,7 @@ function dashboardBase(cfg) {
 /* Shared navbar                                                        */
 /* ------------------------------------------------------------------ */
 
-const MAX_NAVBAR_BUTTONS = 5; // Echo Show limit for the side menu
+const MAX_NAVBAR_BUTTONS = 5; // default limit for the side menu
 
 // Lays out navbar routes: pages first, light toggle always top level. If everything
 // does not fit in MAX_NAVBAR_BUTTONS, the overflow pages move into a "More" popup
@@ -1069,7 +1069,7 @@ function missingCard(missing) {
   return {
     type: "markdown",
     content:
-      "**The Stock Pot's Echo Dashboard is missing required cards.** Open each one in your Marketplace (HACS), download it, then reload:\n\n" +
+      "**Shared display is missing required cards.** Open each one in your Marketplace (HACS), download it, then reload:\n\n" +
       lines.join("\n"),
   };
 }
@@ -1129,7 +1129,7 @@ function babyView(cfg, base) {
   };
 }
 
-// the widest screen that counts as an Echo (the Show 8 is 962px wide); wider windows, such as a desktop, keep the header
+// the widest screen that counts as small (the Echo Show 8 is 962px wide); wider windows, such as a desktop, keep the header
 const KIOSK_MEDIAQUERY = "(max-width: 1000px)";
 const camerasGrid = (cfg) => cfg.device === "echo_show_8" && cfg.pages.cameras.layout === "grid";
 
@@ -1406,7 +1406,7 @@ function calendarView(cfg, base) {
     show_end_time: false,
     scroll_long_titles: true,
     event_gap: "4px",
-    // sizes in vh so the list fills the screen the same way on every Echo
+    // sizes in vh so the list fills the screen the same way on every display
     background_color: "transparent",
     accent_color: cfg.palette.accent,
     today_indicator_color: cfg.palette.accent,
@@ -1639,10 +1639,10 @@ function stripNavbar(node) {
 
 export function generateDashboard(rawConfig, hass, missingOverride, palette) {
   const cfg = normaliseConfig(rawConfig);
-  const result = { title: "The Stock Pot's Echo Dashboard", views: [] };
+  const result = { title: "Shared display", views: [] };
 
   if (!cfg.configured) {
-    result.views.push({ ...setupView(), subview: false, title: "Echo Dashboard setup" });
+    result.views.push({ ...setupView(), subview: false, title: "Shared display setup" });
     return result;
   }
 
@@ -1710,7 +1710,7 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette) {
   if (pad !== 1 || gap) scalePagePadding(result.views.filter((v) => !/^home(-\d+)?$/.test(v.path) && !isWx(v)), pad, gap);
   if (full !== 1 || gap) scalePagePadding(result.views.filter(isWx), full, gap);
 
-  // the header is only hidden on narrow screens (the Echos), so a desktop browser still shows it
+  // the header is only hidden on narrow screens, so a desktop browser still shows it
   if (cfg.kiosk.hide_header) {
     const users = String(cfg.kiosk.header_users || "")
       .split(",")
@@ -1744,7 +1744,7 @@ const LABELS = {
   background_opacity: "Image brightness % (0 = automatic; lower is darker)",
   show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
-  hide_header: "Hide the Home Assistant header on the Echo",
+  hide_header: "Hide the Home Assistant header on small screens",
   header_users: "Users who still see the header (comma separated)",
   light_entity: "Light toggle (optional)",
   hide: "Hide the navbar and swipe left or right between pages instead",
@@ -2557,7 +2557,7 @@ class SharedDisplayEditor extends HTMLElement {
       })
     );
     if (n.hide) {
-      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on your Echo, you can enable swipe navigation there instead. The climate pop-up, the light shortcut and Kiosk Satellite shortcuts live in the navbar, so add the thermostat and light as Home cards instead.", body);
+      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on this display, you can enable swipe navigation there instead. The climate pop-up, the light shortcut and Kiosk Satellite shortcuts live in the navbar, so add the thermostat and light as Home cards instead.", body);
       return;
     }
     const light = this._el("div", "", undefined, body);
@@ -2606,7 +2606,7 @@ class SharedDisplayEditor extends HTMLElement {
       k,
       (v) => this._change((c) => Object.assign(c.kiosk, v), v.hide_header !== k.hide_header)
     );
-    this._el("p", "note", "The header is only hidden on small screens like the Echo (a window narrower than 1000px), so it still shows when you open the dashboard on a desktop. Hiding it needs the kiosk-mode card from the Marketplace. If you use Kiosk Satellite on your Echo, you can hide the Home Assistant header there instead, and you can leave this off.", body);
+    this._el("p", "note", "The header is only hidden on small screens (a window narrower than 1000px), so it still shows when you open the dashboard on a desktop. Hiding it needs the kiosk-mode card from the Marketplace. If you use Kiosk Satellite on this display, you can hide the Home Assistant header there instead, and you can leave this off.", body);
   }
 
   _step_review(body) {
@@ -2620,7 +2620,7 @@ class SharedDisplayEditor extends HTMLElement {
     row("Background", BACKGROUNDS[c.background].label);
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
-    row("Hide header", c.kiosk.hide_header ? "Yes (on the Echo only)" : "No");
+    row("Hide header", c.kiosk.hide_header ? "Yes (on small screens only)" : "No");
     row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
     // steps left incomplete (possible now that steps can be visited in any order), each one a button that goes to it
     const steps = this._steps();
@@ -2667,8 +2667,8 @@ customElements.define("shared-display-setup-card", SharedDisplaySetupCard);
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: "shared-display-setup-card",
-  name: "Echo Dashboard setup",
-  description: "Configuration UI for The Stock Pot's Echo Dashboard strategy.",
+  name: "Shared display setup",
+  description: "Configuration UI for the Shared display strategy.",
 });
 
-console.info(`%c BEDSIDE-CLOCK %c v${VERSION} `, "background:#7f5539;color:#fff", "background:#ddd;color:#000");
+console.info(`%c SHARED-DISPLAY %c v${VERSION} `, "background:#7f5539;color:#fff", "background:#ddd;color:#000");

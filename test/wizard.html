@@ -11,7 +11,7 @@ const q=(s)=>el.querySelector(s), qa=(s)=>[...el.querySelectorAll(s)];
 const next=()=>qa("button.btn.primary")[0].click();
 ok("starts on deps", q("h2").textContent==="Before you start");
 next(); ok("device step", q("h2").textContent.startsWith("Which device"));
-qa(".tile")[1].click(); ok("echo8 selected", el._config.device==="echo_show_8");
+qa(".tile")[1].click(); ok("Show 8 selected", el._config.device==="echo_show_8");
 next(); ok("Kiosk Satellite question comes after the device", q("h2").textContent==="Are you using Kiosk Satellite?" && qa(".tile").length===2 && !q("ha-form"));
 next(); ok("Navigation step comes next, with a picture of the Home page with and without the navbar", q("h2").textContent==="Navigation" && qa(".tile").length===2 && qa("img.shot").length===2 && qa("img.shot").every(x=>x.src.startsWith("data:image/jpeg")));
 next(); ok("background step: 6 gradients, none and custom (no bundled photos)", qa(".tile").length===8 && !qa(".tile").some(t=>t.textContent.includes("Rocket ship")));
@@ -40,7 +40,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:shared-display-setup-card"});
   e._step=e._steps().indexOf("kiosk"); e._render();
-  ok("Visual settings: a header toggle, and a note that it only applies on small screens like the Echo", e.querySelector("h2").textContent==="Visual settings" && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("hide_header") && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("header_users") && e.textContent.includes("only hidden on small screens"));
+  ok("Visual settings: a header toggle, and a note that it only applies on small screens", e.querySelector("h2").textContent==="Visual settings" && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("hide_header") && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("header_users") && e.textContent.includes("only hidden on small screens"));
   e._step=e._steps().indexOf("deps"); e._render(); ok("The first step lists the optional kiosk-mode card", e.textContent.includes("kiosk-mode (optional)"));
   e._step=e._steps().indexOf("navbar"); e._render();
   const fields=()=>JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name)));

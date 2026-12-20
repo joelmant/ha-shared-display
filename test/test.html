@@ -52,7 +52,7 @@ ok("no bundled photos: an old photo_ background falls back to the Earth tones gr
 ok("custom image URL: {device} becomes the screen name, a plain URL is untouched", generateDashboard({ ...full, background: "custom", custom_background: "/local/bg/a.{device}.webp", device: "echo_show_8" }, hass).views[0].background.image === "/local/bg/a.echo_show_8.webp" && generateDashboard({ ...full, background: "custom", custom_background: "/local/bg/a.{device}.webp", device: "echo_show_5" }, hass).views[0].background.image === "/local/bg/a.echo_show_5.webp" && generateDashboard({ ...full, background: "custom", custom_background: "/local/x.jpg" }, hass).views[0].background.image === "/local/x.jpg");
 ok("custom image: automatic opacity unless background_opacity is set (lower = darker)", generateDashboard({ ...full, background: "custom", custom_background: "/local/x.jpg", background_opacity: 25 }, hass).views[0].background.opacity === 25);
 ok("missing deps detected", missingDependencies(normaliseConfig(full)).length > 0);
-ok("customElement registered", !!customElements.get("ll-strategy-bedside-clock") && !!customElements.get("bedside-clock-editor"));
+ok("customElement registered", !!customElements.get("ll-strategy-dashboard-shared-display") && !!customElements.get("shared-display-editor"));
 const wh = { states: { "weather.forecast_home": { attributes: { friendly_name:"Forecast Home", temperature:12.9, humidity:78, wind_speed:7.2, pressure:1022.7, uv_index:2.7, dew_point:9.2, cloud_coverage:14 } } } };
 const wfull = { ...full, pages: { ...full.pages, weather: { enabled: true, entity: "" } } };
 const wv = generateDashboard(wfull, wh).views.find(v => v.path === "weather");

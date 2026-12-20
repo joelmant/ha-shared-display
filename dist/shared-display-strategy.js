@@ -2,13 +2,13 @@
  * Bedside Clock - a configurable Home Assistant dashboard strategy for Echo Show displays (The Stock Pot's Echo Dashboard).
  * Usage (dashboard raw config):
  *   strategy:
- *     type: custom:bedside-clock
+ *     type: custom:shared-display
  * Opening the dashboard with no config shows a setup screen. The same editor is
  * reachable at /<dashboard>/setup afterwards.
  */
 
 const VERSION = "0.2.2";
-const STRATEGY_TYPE = "custom:bedside-clock";
+const STRATEGY_TYPE = "custom:shared-display";
 
 /* ------------------------------------------------------------------ */
 /* Device profiles - everything that differs between screens lives here */
@@ -1585,7 +1585,7 @@ function setupView() {
     title: "Setup",
     subview: true,
     icon: "mdi:cog",
-    cards: [{ type: "custom:bedside-clock-setup-card" }],
+    cards: [{ type: "custom:shared-display-setup-card" }],
   };
 }
 
@@ -1723,16 +1723,16 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette) {
   return result;
 }
 
-class BedsideClockStrategy extends HTMLElement {
+class SharedDisplayStrategy extends HTMLElement {
   static async generate(config, hass) {
     const cfg = normaliseConfig(config);
     return generateDashboard(config, hass, cfg.configured ? await settleMissing(cfg) : [], cfg.configured ? await resolvePalette(cfg) : undefined);
   }
   static async getConfigElement() {
-    return document.createElement("bedside-clock-editor");
+    return document.createElement("shared-display-editor");
   }
 }
-customElements.define("ll-strategy-bedside-clock", BedsideClockStrategy);
+customElements.define("ll-strategy-dashboard-shared-display", SharedDisplayStrategy);
 
 /* ------------------------------------------------------------------ */
 /* Editor (used as strategy editor and as the setup card)               */
@@ -1792,65 +1792,65 @@ const STEP_INFO = {
 };
 
 const EDITOR_CSS = `
-  .bc { box-sizing: border-box; width: 100%; max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; color: var(--primary-text-color); }
-  .bc * { box-sizing: border-box; }
-  .bc h2 { margin: 0 0 4px; font-size: 22px; font-weight: 500; }
-  .bc .sub { margin: 0 0 20px; color: var(--secondary-text-color); }
-  .bc h3 { margin: 0 0 12px; font-size: 17px; font-weight: 500; }
-  .bc .cardbox { margin-top: 16px; padding: 16px; border: 1px solid var(--divider-color); border-radius: 12px; }
-  .bc .cardbox ha-form { display: block; }
-  .bc button.fix { display: block; margin: 0 0 8px; border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); text-align: left; }
-  .bc .kstoggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; cursor: pointer; }
-  .bc .kswitch { position: relative; flex: none; width: 52px; height: 32px; padding: 0; border: 2px solid var(--secondary-text-color); border-radius: 16px; background: transparent; cursor: pointer; }
-  .bc .kswitch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--secondary-text-color); transition: transform 0.15s; }
-  .bc .kswitch.on { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 30%, transparent); }
-  .bc .kswitch.on::after { transform: translateX(20px); background: var(--primary-color); }
-  .bc .progress { display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap; }
-  .bc .dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); background: transparent; padding: 0; cursor: default; }
-  .bc .dot.done { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; cursor: pointer; }
-  .bc .dot.current { border: 2px solid var(--primary-color); color: var(--primary-text-color); }
-  .bc .dot.visited { cursor: pointer; }
-  .bc .body { background: var(--card-background-color); border-radius: 12px; padding: 16px; border: 1px solid var(--divider-color); }
-  .bc .footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; align-items: center; }
-  .bc button.btn { padding: 10px 20px; border-radius: 20px; border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); cursor: pointer; font-size: 14px; }
-  .bc button.btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
-  .bc button.btn.small { padding: 6px 14px; }
-  .bc button.btn:disabled { opacity: 0.35; cursor: default; }
-  .bc .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-  .bc .tiles.cols4 { grid-template-columns: repeat(4, 1fr); }
-  .bc .tiles.cols2 { grid-template-columns: repeat(2, 1fr); }
-  .bc .orow { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
-  .bc .orow .n { flex: 1; font-weight: 500; }
-  .bc .tile img.shot { display: block; width: 100%; height: auto; margin-bottom: 8px; border-radius: 8px; border: 1px solid var(--divider-color); }
-  @media (max-width: 520px) { .bc .tiles.cols4 { grid-template-columns: repeat(2, 1fr); } .bc .tiles.cols2 { grid-template-columns: 1fr; } }
-  .bc .tile { border: 2px solid var(--divider-color); border-radius: 12px; padding: 12px; cursor: pointer; background: transparent; color: inherit; text-align: left; font: inherit; display: block; width: 100%; }
-  .bc .tile.sel { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
-  .bc .tile .t { font-weight: 500; margin: 4px 0 2px; }
-  .bc .tile .d { font-size: 12px; color: var(--secondary-text-color); }
-  .bc .swatch { height: 64px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--divider-color); display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); }
-  .bc .palette { margin-top: 16px; }
-  .bc .pal { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
-  .bc .palrow { display: flex; align-items: center; gap: 12px; cursor: pointer; }
-  .bc .palrow input[type=color] { width: 44px; height: 44px; padding: 0; border: 1px solid var(--divider-color); border-radius: 8px; background: transparent; cursor: pointer; flex: none; }
-  .bc .palrow .n { display: block; font-weight: 500; } .bc .palrow .d { display: block; font-size: 12px; color: var(--secondary-text-color); }
-  .bc .dep { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--divider-color); gap: 12px; }
-  .bc .dep:last-child { border-bottom: none; }
-  .bc .dep .n { font-weight: 500; } .bc .dep .d { font-size: 12px; color: var(--secondary-text-color); }
-  .bc .dep .status { display: flex; align-items: center; gap: 8px; flex: none; }
-  .bc .chip.get { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; background: color-mix(in srgb, var(--info-color, #039be5) 20%, transparent); color: var(--info-color, #039be5); }
-  .bc .chip.get:hover { background: color-mix(in srgb, var(--info-color, #039be5) 32%, transparent); }
-  .bc .chip.get svg { width: 14px; height: 14px; }
-  .bc .chip { font-size: 12px; padding: 4px 10px; border-radius: 12px; white-space: nowrap; }
-  .bc .chip.ok { background: color-mix(in srgb, var(--success-color, #43a047) 20%, transparent); color: var(--success-color, #43a047); }
-  .bc .chip.bad { background: color-mix(in srgb, var(--error-color, #db4437) 20%, transparent); color: var(--error-color, #db4437); }
-  .bc .chip.na { background: var(--secondary-background-color); color: var(--secondary-text-color); }
-  .bc .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .bc .row ha-form { flex: 1; }
-  .bc .err { color: var(--error-color, #db4437); margin: 12px 0 0; }
-  .bc .note { color: var(--secondary-text-color); font-size: 13px; margin: 8px 0; }
-  .bc .sum { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--divider-color); gap: 12px; }
-  .bc .sum span:first-child { color: var(--secondary-text-color); }
-  .bc details { margin-top: 16px; } .bc summary { cursor: pointer; color: var(--secondary-text-color); }
+  .sd { box-sizing: border-box; width: 100%; max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; color: var(--primary-text-color); }
+  .sd * { box-sizing: border-box; }
+  .sd h2 { margin: 0 0 4px; font-size: 22px; font-weight: 500; }
+  .sd .sub { margin: 0 0 20px; color: var(--secondary-text-color); }
+  .sd h3 { margin: 0 0 12px; font-size: 17px; font-weight: 500; }
+  .sd .cardbox { margin-top: 16px; padding: 16px; border: 1px solid var(--divider-color); border-radius: 12px; }
+  .sd .cardbox ha-form { display: block; }
+  .sd button.fix { display: block; margin: 0 0 8px; border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); text-align: left; }
+  .sd .kstoggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; cursor: pointer; }
+  .sd .kswitch { position: relative; flex: none; width: 52px; height: 32px; padding: 0; border: 2px solid var(--secondary-text-color); border-radius: 16px; background: transparent; cursor: pointer; }
+  .sd .kswitch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--secondary-text-color); transition: transform 0.15s; }
+  .sd .kswitch.on { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 30%, transparent); }
+  .sd .kswitch.on::after { transform: translateX(20px); background: var(--primary-color); }
+  .sd .progress { display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap; }
+  .sd .dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); background: transparent; padding: 0; cursor: default; }
+  .sd .dot.done { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; cursor: pointer; }
+  .sd .dot.current { border: 2px solid var(--primary-color); color: var(--primary-text-color); }
+  .sd .dot.visited { cursor: pointer; }
+  .sd .body { background: var(--card-background-color); border-radius: 12px; padding: 16px; border: 1px solid var(--divider-color); }
+  .sd .footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; align-items: center; }
+  .sd button.btn { padding: 10px 20px; border-radius: 20px; border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); cursor: pointer; font-size: 14px; }
+  .sd button.btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
+  .sd button.btn.small { padding: 6px 14px; }
+  .sd button.btn:disabled { opacity: 0.35; cursor: default; }
+  .sd .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .sd .tiles.cols4 { grid-template-columns: repeat(4, 1fr); }
+  .sd .tiles.cols2 { grid-template-columns: repeat(2, 1fr); }
+  .sd .orow { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+  .sd .orow .n { flex: 1; font-weight: 500; }
+  .sd .tile img.shot { display: block; width: 100%; height: auto; margin-bottom: 8px; border-radius: 8px; border: 1px solid var(--divider-color); }
+  @media (max-width: 520px) { .sd .tiles.cols4 { grid-template-columns: repeat(2, 1fr); } .sd .tiles.cols2 { grid-template-columns: 1fr; } }
+  .sd .tile { border: 2px solid var(--divider-color); border-radius: 12px; padding: 12px; cursor: pointer; background: transparent; color: inherit; text-align: left; font: inherit; display: block; width: 100%; }
+  .sd .tile.sel { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .sd .tile .t { font-weight: 500; margin: 4px 0 2px; }
+  .sd .tile .d { font-size: 12px; color: var(--secondary-text-color); }
+  .sd .swatch { height: 64px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--divider-color); display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); }
+  .sd .palette { margin-top: 16px; }
+  .sd .pal { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
+  .sd .palrow { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+  .sd .palrow input[type=color] { width: 44px; height: 44px; padding: 0; border: 1px solid var(--divider-color); border-radius: 8px; background: transparent; cursor: pointer; flex: none; }
+  .sd .palrow .n { display: block; font-weight: 500; } .sd .palrow .d { display: block; font-size: 12px; color: var(--secondary-text-color); }
+  .sd .dep { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--divider-color); gap: 12px; }
+  .sd .dep:last-child { border-bottom: none; }
+  .sd .dep .n { font-weight: 500; } .sd .dep .d { font-size: 12px; color: var(--secondary-text-color); }
+  .sd .dep .status { display: flex; align-items: center; gap: 8px; flex: none; }
+  .sd .chip.get { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; background: color-mix(in srgb, var(--info-color, #039be5) 20%, transparent); color: var(--info-color, #039be5); }
+  .sd .chip.get:hover { background: color-mix(in srgb, var(--info-color, #039be5) 32%, transparent); }
+  .sd .chip.get svg { width: 14px; height: 14px; }
+  .sd .chip { font-size: 12px; padding: 4px 10px; border-radius: 12px; white-space: nowrap; }
+  .sd .chip.ok { background: color-mix(in srgb, var(--success-color, #43a047) 20%, transparent); color: var(--success-color, #43a047); }
+  .sd .chip.bad { background: color-mix(in srgb, var(--error-color, #db4437) 20%, transparent); color: var(--error-color, #db4437); }
+  .sd .chip.na { background: var(--secondary-background-color); color: var(--secondary-text-color); }
+  .sd .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .sd .row ha-form { flex: 1; }
+  .sd .err { color: var(--error-color, #db4437); margin: 12px 0 0; }
+  .sd .note { color: var(--secondary-text-color); font-size: 13px; margin: 8px 0; }
+  .sd .sum { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--divider-color); gap: 12px; }
+  .sd .sum span:first-child { color: var(--secondary-text-color); }
+  .sd details { margin-top: 16px; } .sd summary { cursor: pointer; color: var(--secondary-text-color); }
 `;
 
 const PALETTE_INFO = {
@@ -1867,7 +1867,7 @@ const configSignature = (cfg) => {
   return JSON.stringify(sort(JSON.parse(JSON.stringify(cfg))));
 };
 
-class BedsideClockEditor extends HTMLElement {
+class SharedDisplayEditor extends HTMLElement {
   constructor() {
     super();
     this._config = normaliseConfig({});
@@ -1887,7 +1887,7 @@ class BedsideClockEditor extends HTMLElement {
 
   setConfig(config) {
     // Called with the card config when used as a card, or the strategy config when used as the editor.
-    if (config && config.type === "custom:bedside-clock-setup-card") {
+    if (config && config.type === "custom:shared-display-setup-card") {
       this._standalone = true;
       this._config = normaliseConfig(this._saved || {});
     } else {
@@ -2061,7 +2061,7 @@ class BedsideClockEditor extends HTMLElement {
 
     this.innerHTML = "";
     this._rendered = true;
-    const root = this._el("div", "bc", undefined, this);
+    const root = this._el("div", "sd", undefined, this);
     this._el("style", "", EDITOR_CSS, root);
 
     // progress
@@ -2659,14 +2659,14 @@ class BedsideClockEditor extends HTMLElement {
     }
   }
 }
-customElements.define("bedside-clock-editor", BedsideClockEditor);
+customElements.define("shared-display-editor", SharedDisplayEditor);
 
 // The setup card is the same element with a different tag so HA can place it in a view.
-class BedsideClockSetupCard extends BedsideClockEditor {}
-customElements.define("bedside-clock-setup-card", BedsideClockSetupCard);
+class SharedDisplaySetupCard extends SharedDisplayEditor {}
+customElements.define("shared-display-setup-card", SharedDisplaySetupCard);
 window.customCards = window.customCards || [];
 window.customCards.push({
-  type: "bedside-clock-setup-card",
+  type: "shared-display-setup-card",
   name: "Echo Dashboard setup",
   description: "Configuration UI for The Stock Pot's Echo Dashboard strategy.",
 });

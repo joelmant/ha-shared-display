@@ -2,8 +2,6 @@
 
 A Home Assistant dashboard strategy for shared displays: wall tablets, small Raspberry Pi screens and smart displays, in any room. It generates the whole dashboard from a built-in setup wizard, and needs no integration.
 
-> **Status:** not released yet. The first release will be v0.3.0. Until then, the code in this repo still uses the original project's names, so the install steps below won't work yet.
-
 ## Pages
 
 Turn on the ones you want:

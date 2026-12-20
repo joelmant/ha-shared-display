@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><pre id="out">running</pre>
 <script>window.addEventListener("error", e => { document.getElementById("out").textContent = "ERROR " + e.message + " (line " + e.lineno + ")"; });</script>
 <script type="module">
-import { ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, palettePreset, resolvePalette, uses12Hour } from "../dist/bedside-clock-strategy.js";
+import { ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, palettePreset, resolvePalette, uses12Hour } from "../dist/shared-display-strategy.js";
 const res = []; const ok = (n, c) => res.push((c ? "PASS " : "FAIL ") + n);
 // the navbar card is wrapped together with the climate pop-up, so search for it
 const findNav = (n) => { if (Array.isArray(n)) { for (const i of n) { const r = findNav(i); if (r) return r; } return null; } if (n && typeof n === "object") { if (n.type === "custom:navbar-card") return n; for (const v of Object.values(n)) { const r = findNav(v); if (r) return r; } } return null; };

@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><body><div id="host"></div><pre id="out">running</pre>
 <script type="module">
-import "../dist/bedside-clock-strategy.js";
+import "../dist/shared-display-strategy.js";
 const res=[]; const ok=(n,c)=>res.push((c?"PASS ":"FAIL ")+n);
 const el=document.createElement("bedside-clock-setup-card");
 el.hass={states:{}, callWS: async()=>({})};
@@ -142,7 +142,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("Editor mode: turning a switch off brings the entity picker back, and each switch is independent", sw(1).classList.contains("on")===false && names(1)==="entity,name,icon" && sw(0).classList.contains("on")===true && !("shortcut" in e._config.pages.home.quick_buttons[1]));
   e.querySelectorAll(".cardbox")[0].querySelector(".kstoggle span").click();
   ok("Editor mode: clicking the label text switches it too", sw(0).classList.contains("on")===false); }
-{ const { normaliseConfig } = await import("../dist/bedside-clock-strategy.js"); // Home Assistant keeps the config it gave us and compares it with what we send back (Save is only enabled when they differ)
+{ const { normaliseConfig } = await import("../dist/shared-display-strategy.js"); // Home Assistant keeps the config it gave us and compares it with what we send back (Save is only enabled when they differ)
   const e=document.createElement("bedside-clock-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   const original={type:"custom:bedside-clock", configured:true, device:"echo_show_8", kiosk_satellite:{enabled:true,device:"d1",entity:""}, pages:{home:{enabled:true,layout:"controls4",quick_buttons:[{entity:"light.a"},{shortcut:"timers"},{entity:"switch.c"},{entity:"switch.d"}]},cameras:{enabled:true,cameras:[{entity:"camera.a"}]}}};
   const snapshot=JSON.stringify(original); const sent=[];

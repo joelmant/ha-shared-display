@@ -280,10 +280,10 @@ Where v0.3.0 doesn't meet the standard.
 | 19 | Media tile hides title and artist. No music page | Media tile | J-3 |
 | 20 | Home cards can't be shown or hidden by Home Assistant | N-2 | J-6/J-7 |
 | 21 | No supported way for Home Assistant to choose a display's page | D-4 | J-6/J-7 |
-| 22 | Valve, lock and similar tiles show no state | C-1, C-3 | **New item** |
-| 23 | No light and dark colour sets | T-7 | **New item** (fits with J-2) |
-| 24 | Form factor and start page can't be set per user | D-1 | **New item** (fits with J-2) |
-| 25 | No defined look for unavailable or pressed | C-1 | **New item** |
-| 26 | The navbar light button shows its state by colour alone, in a fixed yellow | C-1, T-2 | **New item** (fits with J-4) |
-| 27 | Code comments still describe layouts by Echo or Nest Hub model | L-1 | **New item** (small; fits with F-1) |
-| 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | **New item** (fits with J-4) |
+| 22 | Valve, lock and similar tiles show no state | C-1, C-3 | F-1/F-2 |
+| 23 | No light and dark colour sets | T-7 | J-2 |
+| 24 | Form factor and start page can't be set per user | D-1 | J-2 |
+| 25 | No defined look for unavailable or pressed | C-1 | F-1/F-2 |
+| 26 | The navbar light button shows its state by colour alone, in a fixed yellow | C-1, T-2 | J-4/J-5 |
+| 27 | Code comments still describe layouts by Echo or Nest Hub model | L-1 | F-1/F-2 |
+| 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | J-4/J-5 (proposed) |

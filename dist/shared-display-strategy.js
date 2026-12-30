@@ -420,7 +420,8 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
       `.popup-item.active .button${OWN} { background: color-mix(in srgb, ${pal.accent} 30%, ${solidBg(pal, pal.track)}) !important; }`,
       `.navbar.desktop { --navbar-route-icon-size: ${nb.icon}px; }`,
       `.navbar-card.desktop { gap: ${nb.gap}px !important; }`,
-      `.button { max-width: ${nb.button}px !important; height: ${nb.button}px !important; }`,
+      `.button { max-width: ${nb.button}px !important; height: ${nb.button}px !important; position: relative !important; }`,
+      ...pressedCss(".button", pal.text),
       "",
     ].join("\n");
   }
@@ -662,14 +663,50 @@ const tileIconCss = (f, pal, box = ".bubble-icon-container", icon = ".bubble-ico
   const size = Math.max(f.icon, f.touch), m = vh(f.pad - (size - f.icon) / 2);
   return [
     `${box} { margin: ${m} 0 0 ${m} !important; width: ${vh(size)} !important; height: ${vh(size)} !important; min-width: ${vh(size)} !important; background: transparent !important; box-shadow: none !important; }`,
-    `${icon} { --mdc-icon-size: ${vh(f.icon)} !important; color: ${pal.text} !important; }`,
+    `${icon} { --mdc-icon-size: ${vh(f.icon)} !important; color: ${pal.text} !important; opacity: 1 !important; }`,
   ];
 };
 const tileText = (size, pal) => `font-size: ${vh(size)} !important; font-weight: 400 !important; line-height: 1.2 !important; color: ${pal.text} !important;`;
+/* ---- States: on, off, unavailable and pressed look the same on every card, and a state is always written in words too ---- */
+// What counts as "on" for a tile without a slider. Our own list: Bubble Card counts both `locked` and `unlocked` as on.
+const ON_STATES = ["on", "open", "opening", "closing", "unlocked", "unlocking", "cleaning", "mowing", "active"];
+// Text on the accent colour: the palette's ink, or black or white if a chosen ink does not read on it.
+const inkOn = (pal) => {
+  const a = hexRgb(pal.accent), ink = hexRgb(pal.ink);
+  if (!a || (ink && contrastRatio(ink, a) >= 4.5)) return pal.ink;
+  return contrastRatio([0, 0, 0], a) >= 4.5 ? "#000000" : "#FFFFFF";
+};
+// Pressed: a layer of the text colour over the whole tile or button, instead of Home Assistant's ripple. It appears at once, and after the
+// finger lifts it stays 150 ms and fades in another 150 ms, so a quick tap is seen too.
+const pressedCss = (sel, color, active = `${sel}:active`) => [
+  `${sel}::after { content: '' !important; display: block !important; position: absolute !important; inset: 0 !important; width: auto !important; height: auto !important; border-radius: inherit !important; background: ${color} !important; opacity: 0 !important; transition: opacity 150ms linear 150ms !important; pointer-events: none !important; }`,
+  `${active}::after { opacity: 0.12 !important; transition: none !important; }`,
+  "ha-ripple { display: none !important; }",
+];
+// Unavailable: only the icon is faded (Bubble Card fades the whole card), so the name and "Unavailable" stay readable.
+const unavailableCss = `ha-card.is-unavailable${OWN} { opacity: 1 !important; }\n.is-unavailable .bubble-icon { opacity: 0.4 !important; }`;
+// On: the accent panel with ink text. Bubble Card evaluates the template each time the state changes (no double quotes inside the CSS).
+const onCss = (pal) => {
+  const ink = inkOn(pal);
+  return `\${${JSON.stringify(ON_STATES)}.includes(state) ? "` +
+    `.bubble-button-container${OWN} { background: ${pal.accent} !important; } .bubble-icon, .bubble-name, .bubble-state { color: ${ink} !important; } .bubble-button-container::after { background: ${ink} !important; }` +
+    `" : ""}\n`;
+};
+// Scenes, scripts and buttons have no on or off: their state is only shown when they are unavailable.
+const runCss = `.bubble-state { display: \${state === "unavailable" ? "block" : "none"} !important; }\n`;
+// The lowest opacity, from `from` up, at which dimmed text still reads on its panel (4.5:1).
+const dimOpacity = (pal, panel, from = 0.75) => {
+  const t = hexRgb(pal.text), b = hexRgb(panel);
+  if (!t || !b) return 1;
+  for (let o = from; o < 1; o += 0.05) if (contrastRatio(t.map((v, i) => Math.floor(v * o + b[i] * (1 - o))), b) >= 4.5) return scaleN(o);
+  return 1;
+};
 const tileStyles = (pal, f, narrow) => [
   surfaceCss("none", BLOCK_RADIUS),
   surfaceCss(panelBg(pal), BLOCK_RADIUS, ".bubble-button-container"),
-  `.bubble-background${OWN} { background-color: var(--bubble-button-background-color) !important; } /* Bubble's own colour for a switch that is on */`,
+  `.bubble-background${OWN} { background-color: transparent !important; } /* not Bubble's own colour for a switch that is on, see onCss */`,
+  ...pressedCss(".bubble-button-container", pal.text),
+  unavailableCss,
   `.bubble-range-fill { background-color: ${solidBg(pal, pal.accent, 3)} !important; opacity: ${TILE_OPACITY} !important; filter: brightness(0.9); }`,
   `ha-card, .bubble-button-container, .bubble-background, .bubble-range-slider { border-radius: ${BLOCK_RADIUS} !important; overflow: hidden; }`,
   ".bubble-range-value { display: none !important; }",
@@ -679,15 +716,15 @@ const tileStyles = (pal, f, narrow) => [
         // two cards share a quadrant: the name at the bottom left on up to two lines
         ".bubble-wrapper { flex-direction: column !important; align-items: flex-start !important; justify-content: space-between !important; }",
         `.bubble-name-container { display: block !important; flex: none !important; margin: 0 ${vh(f.pad)} ${vh(f.pad)} !important; width: calc(100% - ${vh(2 * f.pad)}) !important; min-width: 0 !important; text-align: left !important; }`,
-        `.bubble-state { display: block !important; margin: 0 !important; ${tileText(f.read, pal)} text-align: left !important; opacity: 0.8 !important; }`,
+        `.bubble-state { display: block !important; margin: 0 !important; ${tileText(f.read, pal)} text-align: left !important; opacity: 1 !important; }`,
         `.bubble-name { display: -webkit-box !important; -webkit-box-orient: vertical !important; -webkit-line-clamp: 2 !important; white-space: normal !important; overflow: hidden !important; text-overflow: clip !important; ${tileText(f.read, pal)} text-align: left !important; opacity: 1 !important; }`,
       ]
     : [
-        // the name in the top right corner
-        `.bubble-state { display: block !important; margin: 0 !important; ${tileText(f.read, pal)} text-align: right !important; opacity: 0.8 !important; }`,
+        // the name in the top right corner, the state in the bottom right corner
+        `.bubble-state { display: block !important; margin: 0 !important; ${tileText(f.name, pal)} text-align: right !important; opacity: 1 !important; }`,
         ".bubble-wrapper { align-items: flex-start !important; justify-content: flex-start !important; }",
         ".bubble-content-container { width: 100% !important; box-sizing: border-box !important; align-items: flex-start !important; justify-content: space-between !important; padding: 0 !important; }",
-        `.bubble-name-container { display: block !important; flex: 1 !important; margin: ${vh(f.pad)} ${vh(f.pad)} 0 ${vh(f.inner)} !important; min-width: 0 !important; text-align: right !important; }`,
+        `.bubble-name-container { display: flex !important; flex-direction: column !important; justify-content: space-between !important; align-self: stretch !important; flex: 1 !important; margin: ${vh(f.pad)} ${vh(f.pad)} ${vh(f.pad)} ${vh(f.inner)} !important; min-width: 0 !important; text-align: right !important; }`,
         `.bubble-name { display: block !important; ${tileText(f.name, pal)} text-align: right !important; opacity: 1 !important; }`,
       ]),
   "",
@@ -698,7 +735,6 @@ const tileStyles = (pal, f, narrow) => [
 const valueTileCss = (f, narrow) => narrow
   ? `.bubble-state { font-size: ${vh(f.name)} !important; line-height: 1.1 !important; opacity: 1 !important; }\n`
   : [
-      `.bubble-name-container { align-self: stretch !important; display: flex !important; flex-direction: column !important; justify-content: space-between !important; margin-bottom: ${vh(f.pad)} !important; }`,
       `.bubble-state { font-size: \${Math.max(${f.read}, Math.min(${f.glance}, ${Math.round(f.cardWidth / 0.55)} / String(hass.formatEntityState ? hass.formatEntityState(hass.states[entity]) : state).length)).toFixed(2)}vh !important; line-height: 0.9 !important; opacity: 1 !important; }`,
       "",
     ].join("\n");
@@ -728,6 +764,8 @@ function isDimmable(entity, hass) {
 const unitCss = (size) => `position: static !important; margin-left: ${vh(-0.25 * size)} !important;`;
 const weatherBlockCss = (rows, pal, f) => [
   surfaceCss(solidBg(pal, pal.accent2), BLOCK_RADIUS),
+  "ha-card { position: relative !important; }",
+  ...pressedCss(`ha-card${OWN}`, pal.text),
   "ha-card {",
   `  color: ${pal.text} !important;`,
   "  box-sizing: border-box !important;",
@@ -755,15 +793,17 @@ const weatherBlockCss = (rows, pal, f) => [
   "ha-card div.forecast-item:nth-child(n+2) { display: none !important; }",
   `ha-card div.forecast-item div.forecast-item-label { order: 1; flex: 1; text-align: left !important; font-size: ${vh(f.read)} !important; opacity: 1 !important; color: ${pal.text} !important; }`,
   `ha-card div.forecast-item div.temp { order: 2; flex: none !important; font-size: ${vh(f.read)} !important; }`,
-  `ha-card div.forecast-item div.templow { order: 3; flex: none !important; font-size: ${vh(f.read)} !important; opacity: 0.75; color: ${pal.text} !important; }`,
+  `ha-card div.forecast-item div.templow { order: 3; flex: none !important; font-size: ${vh(f.read)} !important; opacity: ${dimOpacity(pal, solidBg(pal, pal.accent2))} !important; color: ${pal.text} !important; }`,
   "ha-card div.forecast-item div.forecast-image-icon { display: none !important; }",
   "",
 ].join("\n");
 
 // A sensor in the block layouts: a Mini Graph Card (icon, name, value and a line graph of the last day) on the same panel as
 // the other blocks. Like the weather block it is double wide, in a quadrant of its own.
-const graphBlockCss = (rows, pal, f) => [
+const graphBlockCss = (rows, pal, f, entity) => [
   surfaceCss(panelBg(pal), BLOCK_RADIUS),
+  "ha-card { position: relative !important; }",
+  ...pressedCss(`ha-card${OWN}`, pal.text),
   `:host { display: block !important; height: calc(${rows} * var(--row-height) + ${rows - 1} * var(--row-gap)) !important; }`,
   "ha-card {",
   `  color: ${pal.text} !important;`,
@@ -782,11 +822,19 @@ const graphBlockCss = (rows, pal, f) => [
   `ha-card .name { position: absolute !important; top: ${vh(f.pad)}; right: ${vh(f.pad)}; width: auto !important; max-width: 60% !important; font-size: ${vh(f.name)} !important; font-weight: 400 !important; line-height: 1.2 !important; opacity: 1 !important; color: ${pal.text} !important; }`,
   `ha-card .name span, ha-card .name .ellipsis { font-weight: 400 !important; opacity: 1 !important; color: ${pal.text} !important; }`,
   `ha-card .states { position: absolute !important; top: ${vh(f.pad + 1.2 * f.name)}; right: ${vh(f.pad)}; padding: 0 !important; justify-content: flex-end !important; }`, // under the name
-  `ha-card .state__value, ha-card .state__uom { font-size: ${vh(f.read)} !important; font-weight: 400 !important; opacity: 0.8; color: ${pal.text} !important; }`,
+  `ha-card .state__value, ha-card .state__uom { font-size: ${vh(f.read)} !important; font-weight: 400 !important; opacity: 1 !important; color: ${pal.text} !important; }`,
   // the unit sits on the baseline of the digits (the card puts it at the bottom of the line, which makes a wide unit such as % look low)
   "ha-card .state { align-items: baseline !important; }",
   "ha-card .state__uom { align-self: baseline !important; vertical-align: baseline !important; margin-left: 0.5vh !important; }",
   "ha-card .graph { padding: 0 !important; }",
+  // unavailable: a faded icon and the word, and no line of old values (card-mod evaluates the template)
+  `{% if is_state('${entity}', 'unavailable') %}`,
+  "ha-card .icon { opacity: 0.4 !important; }",
+  "ha-card .graph { visibility: hidden !important; }",
+  "ha-card .state__uom { display: none !important; }",
+  "ha-card .state__value { font-size: 0 !important; }",
+  `ha-card .state__value::after { content: 'Unavailable'; font-size: ${vh(f.read)}; }`,
+  "{% endif %}",
   "",
 ].join("\n");
 
@@ -809,7 +857,7 @@ function graphBlock(entity, name, rows, pal, icon, device) {
     smoothing: true,
     animate: false,
     show: { icon: true, name: true, state: true, graph: "line", fill: "fade", points: false, legend: false, labels: false, extrema: false },
-    card_mod: { style: graphBlockCss(rows, pal, f) },
+    card_mod: { style: graphBlockCss(rows, pal, f, entity) },
   };
   if (name) card.name = name;
   if (icon) card.icon = icon;
@@ -828,10 +876,11 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-background { background-color: transparent !important; }`,
   // the icon in the top left corner without its circle, the name and state in the top right, like the other blocks
   ".bubble-media-player.bubble-wrapper { align-items: flex-start !important; }",
+  ".bubble-content-container { align-items: flex-start !important; margin: 0 !important; }", // Bubble centres the icon on the name and state
   ...tileIconCss(f, pal, ".bubble-main-icon-container", ".bubble-main-icon"),
   `.bubble-name-container { flex: 1 !important; min-width: 0 !important; margin: ${vh(f.pad)} ${vh(f.pad)} 0 ${vh(f.inner)} !important; text-align: right !important; display: block !important; }`,
   `.bubble-name { display: block !important; ${tileText(wide ? f.name : f.read, pal)} }`,
-  `.bubble-state { display: block !important; ${tileText(f.read, pal)} opacity: 0.8 !important; }`,
+  `.bubble-state { display: block !important; ${tileText(f.read, pal)} }`,
   `.bubble-title, .bubble-artist { color: ${pal.text} !important; }`,
   // never the track title and artist: the block always shows its name and state, even while something plays (Bubble swaps them for the title)
   ".bubble-media-info-container, .bubble-title, .bubble-artist { display: none !important; }",
@@ -841,6 +890,11 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-media-button { height: ${vh(f.touch)} !important; border-radius: ${PILL} !important; background: ${rgbaOf(pal.accent, 0.3)} !important; }`,
   `.bubble-play-pause-button { background: ${solidBg(pal, pal.accent, 3)} !important; }`,
   `.bubble-media-button-icon { --mdc-icon-size: ${vh(f.mediaIcon)} !important; color: ${pal.text} !important; }`,
+  // a pressed button lights up on its own, not the whole tile
+  ...pressedCss(".bubble-media-player-container", pal.text, ".bubble-media-player-container:active:not(:has(.bubble-media-button:active))"),
+  ".bubble-media-button { overflow: hidden !important; }", // Bubble positions them itself (the mute button floats over the icon)
+  ...pressedCss(".bubble-media-button", pal.text),
+  unavailableCss,
   "",
 ].join("\n");
 function mediaBlock(b, rows, pal, f, wide) {
@@ -914,9 +968,12 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   const tile = { type: "custom:bubble-card", entity: e, card_layout: "large", rows, hold_action: more, styles: tileStyles(pal, f, narrow) };
   if (b.name) tile.name = b.name;
   if (b.icon) tile.icon = b.icon;
-  const button = (button_type, tap, extra) => ({ ...tile, card_type: "button", button_type, show_name: true, show_state: false, tap_action: tap, ...extra });
+  // every tile says its state in words; without a slider to show it, "on" also fills the panel
+  const button = (button_type, tap, extra) => ({ ...tile, card_type: "button", button_type, show_name: true, show_state: true, tap_action: tap, ...(button_type === "slider" ? {} : { styles: tile.styles + onCss(pal) }), ...extra });
   const toggle = { action: "toggle" };
   const run = (service) => ({ action: "perform-action", perform_action: service, target: { entity_id: e } });
+
+  const runs = { styles: tile.styles + runCss };
 
   if (domain === "weather") return weatherBlock(e, rows, pal, f);
   if (displayOf(b, device, layout) === "graph") return graphBlock(e, b.name, rows, pal, b.icon, device);
@@ -929,14 +986,14 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   if (domain === "media_player") return mediaBlock(b, rows, pal, f, !narrow && b.media !== "compact");
   // thermostat (electric blanket, heater ...): drag to set the temperature, tap the card to switch it on and off, tap the icon
   // (or hold) for the full dialog
-  if (domain === "climate") return button("slider", more, { button_action: { tap_action: toggle }, styles: tile.styles + climateFillStyle(pal), show_state: true, show_attribute: true, attribute: "temperature" });
-  if (domain === "scene") return button("state", run("scene.turn_on"));
-  if (domain === "script") return button("state", run("script.turn_on"));
-  if (domain === "button") return button("state", run("button.press"));
-  if (domain === "input_button") return button("state", run("input_button.press"));
+  if (domain === "climate") return button("slider", more, { button_action: { tap_action: toggle }, styles: tile.styles + climateFillStyle(pal), show_attribute: true, attribute: "temperature" });
+  if (domain === "scene") return button("state", run("scene.turn_on"), runs);
+  if (domain === "script") return button("state", run("script.turn_on"), runs);
+  if (domain === "button") return button("state", run("button.press"), runs);
+  if (domain === "input_button") return button("state", run("input_button.press"), runs);
   if (TOGGLE_DOMAINS.includes(domain)) return button("switch", toggle);
   // a sensor shown as its current value: the value large on the tile
-  if (domain === "sensor") return button("state", more, { show_state: true, styles: tile.styles + valueTileCss(f, narrow) });
+  if (domain === "sensor") return button("state", more, { styles: tile.styles + valueTileCss(f, narrow) });
   return button("state", more);
 }
 
@@ -1573,6 +1630,8 @@ const timerCss = (palette, f, noNavbar) => {
     `ha-card li.item.bar .status.up { ${text(5)} font-weight: 600 !important; opacity: 1 !important; }`,
     `ha-card li.item.bar .chips { display: flex !important; gap: ${inner} !important; }`,
     `ha-card li.item.bar .chip { ${text(4.2)} min-height: ${vh(Math.max(11, f.touch))} !important; padding: 0 ${gap} !important; ${pill} background: rgba(0, 0, 0, 0.3) !important; }`,
+    "ha-card .btn { position: relative !important; overflow: hidden !important; }",
+    ...pressedCss("ha-card .btn", pal.ink),
     ...picker("ha-card .card.expanded .picker"),
     ...picker("ha-card .card-show .active-picker"),
     "",

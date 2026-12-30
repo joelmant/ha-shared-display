@@ -182,6 +182,7 @@ ok("T-3: text reads (4.5:1) on every panel, on the accent of an `on` tile, on a 
   window.__bad = bad;
   return bad.length === 0;
 })());
+ok("C-1: the pressed look leaves the position of the media buttons to Bubble Card (its mute button floats over the icon)", !/\.bubble-media-button \{[^}]*position:/.test(pTile("media_player.lounge").styles));
 ok("tiles: no circle behind the icon", ["light.dim", "switch.fan1"].every(e => /\.bubble-icon-container \{[^}]*background: transparent !important/.test(tile(e).styles)));
 ok("tile: unknown entity (not loaded) still gets a sensible tile", tile("light.unknown").button_type === "slider" && tile("switch.unknown").button_type === "switch");
 const hc = mkHome("controls", [{ entity: "", name: "Lights" }, { entity: "media_player.lounge", name: "Music" }]);

@@ -891,7 +891,7 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-media-button-icon { --mdc-icon-size: ${vh(f.mediaIcon)} !important; color: ${pal.text} !important; }`,
   // a pressed button lights up on its own, not the whole tile
   ...pressedCss(".bubble-media-player-container", pal.text, ".bubble-media-player-container:active:not(:has(.bubble-media-button:active))"),
-  ".bubble-media-button { position: relative !important; overflow: hidden !important; }",
+  ".bubble-media-button { overflow: hidden !important; }", // Bubble positions them itself (the mute button floats over the icon)
   ...pressedCss(".bubble-media-button", pal.text),
   unavailableCss,
   "",

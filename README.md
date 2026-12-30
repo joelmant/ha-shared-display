@@ -38,6 +38,10 @@ The navbar shows up to 7 buttons, or 5 on small screens; extra pages move into a
 
 To change the settings later, open `/<your-dashboard>/setup`.
 
+### Updating
+
+After an update, reload the page on each display. If a display still shows the old version, clear the browser cache in its kiosk app or browser, then reload.
+
 ## Required cards
 
 Install these from the Marketplace. You only need the ones for the pages you turn on, and the wizard's first step shows what is missing.

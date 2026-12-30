@@ -359,10 +359,13 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   };
   card.desktop = { position: "right", mode: "floating" };
   const nb = DEVICES[cfg.device].navbar;
+  const pal = cfg.palette || DEFAULT_PALETTE;
   {
     card.styles = [
-      `.navbar { --navbar-primary-color: ${(cfg.palette || DEFAULT_PALETTE).accent}; } /* the selected page uses the background's accent colour */`,
-      `.navbar-card { border-radius: ${BLOCK_RADIUS} !important; } /* rounded like the blocks */`,
+      `:host { --navbar-background-color: ${panelBg(pal)} !important; ${inkVars(pal)} }`,
+      `.navbar { --navbar-primary-color: ${pal.accent}; } /* the selected page uses the background's accent colour */`,
+      surfaceCss(panelBg(pal), BLOCK_RADIUS, ".navbar-card"), // the same panel and corners as the blocks
+      `.popup-item.active .button${OWN} { background: color-mix(in srgb, ${pal.accent} 30%, ${solidBg(pal, pal.track)}) !important; }`,
       ...(nb ? [
       `.navbar.desktop { --navbar-route-icon-size: ${nb.icon}px; }`,
       `.navbar-card.desktop { gap: ${nb.gap}px !important; }`,
@@ -517,6 +520,7 @@ function homeClockStack(cfg, dev, hass, { vh = false, left = false } = {}) {
   const clockStack = [
     {
       type: "custom:digital-clock",
+      card_mod: { style: clearCardCss(cfg.palette || DEFAULT_PALETTE) },
       padding: vh ? "0" : dev.clock.padding, // beside the tiles the clock is centred by the grid, so no top offset
       background: "transparent",
       additionalCSS: "border:none;box-shadow:none",
@@ -550,6 +554,9 @@ function homeClockStack(cfg, dev, hass, { vh = false, left = false } = {}) {
           `  --chip-padding: ${c.padding} !important;\n` +
           `  --chip-border-radius: ${c.radius} !important;\n` +
           "  --chip-background: transparent !important;\n" +
+          "  --chip-box-shadow: none !important;\n" +
+          "  --chip-border-width: 0 !important;\n" +
+          `  --primary-text-color: ${(cfg.palette || DEFAULT_PALETTE).text} !important;\n` +
           "}\n",
       },
     });
@@ -598,9 +605,25 @@ const darkenFor = (hex, textHex, k0 = 1, min = 4.5) => {
 const panelBg = (pal) => `rgba(${darkenFor(pal.track, pal.text, 0.65).join(", ")}, 0.8)`;
 const solidBg = (pal, hex, min = 4.5) => rgbHex(darkenFor(hex, pal.text, 1, min));
 const TILE_RADIUS = "999px"; // pill-shaped tiles
+
+/* ---- Surfaces: a theme can restyle every card, often with !important and its own ::before layer, so load order used to decide
+   what a card looked like. OWN adds the weight of an id to a selector (no element has this id), so these rules always win. ---- */
+const OWN = ":not(#sd)";
+// One card surface: background, corners, and no border, shadow or glass layer from the theme.
+const surfaceCss = (background, radius, sel = "ha-card") => [
+  `${sel}${OWN} { background: ${background} !important; border: none !important; border-radius: ${radius} !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }`,
+  `${sel}${OWN}::before { content: none !important; }`,
+].join("\n");
+// Text and card colours for everything inside a card, whatever the theme's are.
+const inkVars = (pal) =>
+  `color: ${pal.text} !important; --primary-text-color: ${pal.text} !important; --secondary-text-color: ${pal.text} !important; --card-background-color: ${solidBg(pal, pal.track)} !important; --ha-card-background: ${solidBg(pal, pal.track)} !important;`;
+// An invisible card (the clock and the full-screen pages): the background shows through, with no edge anywhere.
+const clearCardCss = (pal) => [surfaceCss("transparent", BLOCK_RADIUS), `ha-card${OWN} { ${inkVars(pal)} }`, ""].join("\n");
 const vhs = (n, ts = 1) => Math.round(n * ts * 100) / 100 + "vh"; // a font size in vh, enlarged by the device's text scale
 const tileStyles = (pal = DEFAULT_PALETTE, radius = TILE_RADIUS, block = false, ts = 1) => [
-  `.bubble-button-container { background-color: ${panelBg(pal)} !important; }`,
+  surfaceCss("none", radius),
+  surfaceCss(panelBg(pal), radius, ".bubble-button-container"),
+  `.bubble-background${OWN} { background-color: var(--bubble-button-background-color) !important; } /* Bubble's own colour for a switch that is on */`,
   `.bubble-range-fill { background-color: ${solidBg(pal, pal.accent, 3)} !important; opacity: ${TILE_OPACITY} !important; filter: brightness(0.9); }`,
   `ha-card, .bubble-button-container, .bubble-background, .bubble-range-slider { border-radius: ${radius} !important; overflow: hidden; }`,
   ...(block === "narrow"
@@ -666,12 +689,9 @@ function isDimmable(entity, hass) {
 // a thin line, then today's weekday on the left and the high and low on the right. It is Home Assistant's weather card
 // restyled (its daily forecast supplies the bottom row), as tall as `rows` Bubble rows, on a solid palette colour (the soft grey accent2).
 const weatherBlockCss = (rows, pal, radius) => [
+  surfaceCss(solidBg(pal, pal.accent2), radius),
   "ha-card {",
-  `  background: ${solidBg(pal, pal.accent2)} !important;`,
   `  color: ${pal.text} !important;`,
-  `  border-radius: ${radius} !important;`,
-  "  box-shadow: none !important;",
-  "  border: none !important;",
   "  box-sizing: border-box !important;",
   `  height: calc(${rows} * var(--row-height) + ${rows - 1} * var(--row-gap)) !important;`,
   "  display: flex !important;",
@@ -704,13 +724,10 @@ const weatherBlockCss = (rows, pal, radius) => [
 // A sensor in the block layouts: a Mini Graph Card (icon, name, value and a line graph of the last day) on the same panel as
 // the other blocks. Like the weather block it is double wide, in a quadrant of its own.
 const graphBlockCss = (rows, pal, radius) => [
+  surfaceCss(panelBg(pal), radius),
   `:host { display: block !important; height: calc(${rows} * var(--row-height) + ${rows - 1} * var(--row-gap)) !important; }`,
   "ha-card {",
-  `  background: ${panelBg(pal)} !important;`,
   `  color: ${pal.text} !important;`,
-  `  border-radius: ${radius} !important;`,
-  "  box-shadow: none !important;",
-  "  border: none !important;",
   "  box-sizing: border-box !important;",
   "  height: 100% !important;",
   "  padding: 0 !important;",
@@ -767,7 +784,8 @@ const mediaStyles = (pal, radius, wide, ts = 1) => [
   `ha-card { --bubble-border-radius: ${radius}; --bubble-media-player-border-radius: ${radius}; --bubble-icon-color: ${pal.text}; --bubble-media-player-buttons-border-radius: 999px; --bubble-main-buttons-background-color: transparent; --bubble-media-player-play-pause-icon-color: ${pal.text}; }`,
   `ha-card, .bubble-container, .bubble-media-player-container, .bubble-background { border-radius: ${radius} !important; overflow: hidden; }`,
   // the panel, like the other blocks (the container carries the colour; the blurred cover art, when there is one, is drawn by the background layer on top of it)
-  `.bubble-media-player-container { background: ${panelBg(pal)} !important; }`,
+  surfaceCss("none", radius),
+  surfaceCss(panelBg(pal), radius, ".bubble-media-player-container"),
   `.bubble-background { background-color: transparent !important; }`,
   // the icon in the top left corner without its circle, the name and state in the top right, like the other blocks
   ".bubble-media-player.bubble-wrapper { align-items: flex-start !important; }",
@@ -1293,10 +1311,8 @@ const conditionFontRule = (entity, room) => {
   return `{% set n = ${table}.get(states('${entity}'), 10) %}\nha-card div.info div.state { font-size: {{ [13.5, ${k} / n] | min | round(2) }}vh !important; }`;
 };
 const weatherCss = (days, pal = DEFAULT_PALETTE, { entity = "", room = 0 } = {}) => [
+  clearCardCss(pal),
   "ha-card {",
-  "  background: transparent !important;",
-  "  box-shadow: none !important;",
-  "  border: none !important;",
   "  height: calc(100vh - 8px) !important;",
   "  box-sizing: border-box !important;",
   "  padding: 7vh 5vw !important; /* the navbar card already reserves its own space on the right */",
@@ -1365,9 +1381,6 @@ function weatherView(cfg, base) {
 // Home Assistant's own rules on ha-card are more specific, hence the !important.
 const FULLSCREEN_CARD_CSS = [
   "ha-card {",
-  "  background: transparent !important;",
-  "  box-shadow: none !important;",
-  "  border: none !important;",
   "  height: calc(100vh - 8px) !important;",
   "  box-sizing: border-box !important;",
   "  padding: 2vh 2vw !important; /* the navbar card already reserves its own space on the right */",
@@ -1428,10 +1441,8 @@ function calendarView(cfg, base) {
     list: { compact_events_to_show: 4 },
     card_mod: {
       style: [
+        clearCardCss(cfg.palette),
         "ha-card {",
-        "  background: transparent !important;",
-        "  box-shadow: none !important;",
-        "  border: none !important;",
         "  height: calc(100vh - 8px) !important;",
         "  box-sizing: border-box !important;",
         "  overflow: hidden !important; /* nothing scrolls */",
@@ -1477,6 +1488,7 @@ function shoppingView(cfg, base) {
     hide_completed: cfg.pages.shopping.hide_completed !== false,
     card_mod: {
       style:
+        clearCardCss(cfg.palette) +
         FULLSCREEN_CARD_CSS +
         `\nha-card { --primary-color: ${cfg.palette.accent}; --mdc-theme-primary: ${cfg.palette.accent}; }\n` +
         shoppingCss(cfg.palette, cfg.navbar.hide ? { ...DEVICES[cfg.device], navGap: 0, pad: (DEVICES[cfg.device].pad || 1) * 0.5 } : DEVICES[cfg.device]),
@@ -1492,9 +1504,6 @@ function shoppingView(cfg, base) {
 // Echo Show 5.
 const TIMER_CARD_CSS_TEMPLATE = [
   "ha-card {",
-  "  background: transparent !important;",
-  "  box-shadow: none !important;",
-  "  border: none !important;",
   "  height: calc(100vh - 8px) !important;",
   "  box-sizing: border-box !important;",
   "  display: flex !important;",
@@ -1561,7 +1570,7 @@ const TIMER_CARD_CSS_TEMPLATE = [
   "",
 ].join("\n");
 
-const timerCss = (pal) => TIMER_CARD_CSS_TEMPLATE.replace(/\{\{(\w+)\}\}/g, (m, k) => pal[k] || DEFAULT_PALETTE[k]);
+const timerCss = (pal) => clearCardCss({ ...DEFAULT_PALETTE, ...pal }) + TIMER_CARD_CSS_TEMPLATE.replace(/\{\{(\w+)\}\}/g, (m, k) => pal[k] || DEFAULT_PALETTE[k]);
 
 function timerView(cfg, base, pal) {
   const t = cfg.pages.timer;

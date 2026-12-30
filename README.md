@@ -15,14 +15,13 @@ Turn on the ones you want:
 - **Cameras:** swipe between several cameras.
 - **Baby monitor:** one full-screen live camera.
 
-The navbar shows up to 5 buttons; extra pages move into a "More" pop-up. You can also hide the navbar and swipe between pages.
+The navbar shows up to 7 buttons, or 5 on small screens; extra pages move into a "More" pop-up. You can also hide the navbar and swipe between pages.
 
 ## Device profiles
 
-- Echo Show 5
-- Echo Show 8
-
-Profiles for tablets and 5-inch Raspberry Pi screens are planned. Until then, use the closest profile; larger screens will have some empty space.
+- **Tablet:** 8 to 11 inch landscape screens, designed at 1340 x 800.
+- **Echo Show 8:** the same layout as Tablet, for its smaller viewport.
+- **Echo Show 5:** screens of about 5 inches, designed at 788 x 394. Larger text and buttons, and up to three cards on Home, the weather card included. Also the closest profile for a 5-inch Raspberry Pi screen.
 
 ## Install
 

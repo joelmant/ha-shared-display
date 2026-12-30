@@ -36,7 +36,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("Home step wording: Clock + 2 Cards and Clock + 4 Cards", [...e2.querySelectorAll(".t")].some(t=>t.textContent==="Clock + 2 Cards") && [...e2.querySelectorAll(".t")].some(t=>t.textContent==="Clock + 4 Cards") && ![...e2.querySelectorAll(".t")].some(t=>/controls/i.test(t.textContent)));
   ok("Clock + 2 Cards shows exactly Card 1 and Card 2, even if more were stored, with no add or remove", cards(e2).join()==="Card 1,Card 2" && ![...e2.querySelectorAll("button")].some(b=>/Add|Remove/.test(b.textContent)));
   ok("Clock + 4 Cards shows Card 1 to Card 4", cards(e4).join()==="Card 1,Card 2,Card 3,Card 4");
-  ok("Echo Show 5 also offers Clock + 4 Cards and shows Card 1 to Card 4", cards(s5).join()==="Card 1,Card 2,Card 3,Card 4" && [...s5.querySelectorAll(".t")].some(t=>t.textContent==="Clock + 4 Cards")); }
+  ok("Small screen with a saved 4 card layout: two card boxes, and its tile is still there so it can be turned off", cards(s5).join()==="Card 1,Card 2" && [...s5.querySelectorAll(".t")].some(t=>t.textContent==="Clock + 4 Cards")); }
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:shared-display-setup-card"});
   e._step=e._steps().indexOf("kiosk"); e._render();
@@ -184,13 +184,13 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("An echo with its keys in another order still counts as the echo, and the page is not drawn again", form()===f2); }
 { const mk=(dev)=>{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"}); e._config.device=dev; e._config.pages.home.layout="controls3"; e._config.pages.home.quick_buttons=[{entity:"sensor.temp"},{entity:"input_number.level"},{entity:"number.x"},{entity:"light.a"}]; e._step=e._steps().indexOf("home"); e._render(); return e; };
   const hasDisplay=(e)=>[...e.querySelectorAll(".cardbox")].map(b=>[...b.querySelectorAll("ha-form")].some(f=>f.schema.some(x=>x.name==="display")));
-  ok("Echo Show 5: only a sensor gets the graph or value choice, numbers do not", hasDisplay(mk("echo_show_5")).join()==="true,false,false");
+  ok("Echo Show 5: only a sensor gets the graph or value choice, numbers do not", hasDisplay(mk("echo_show_5")).join()==="true,false");
   ok("Echo Show 8: sensors and numbers both get the choice", hasDisplay(mk("echo_show_8")).join()==="true,true,true"); }
 { const mk=(dev,layout)=>{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"}); e._config.device=dev; e._config.pages.home.layout=layout; e._config.pages.home.quick_buttons=[{entity:"light.a"},{entity:"light.b"},{entity:"light.c"},{entity:"light.d"},{entity:"light.e"}]; e._step=e._steps().indexOf("home"); e._render(); return e; };
   const tiles=(e)=>[...e.querySelectorAll(".tiles .tile .t")].map(t=>t.textContent).join();
   const cards=(e)=>[...e.querySelectorAll("h3")].map(h=>h.textContent).filter(t=>/^Card [0-9]$/.test(t)).length;
-  ok("Both screens offer Clock, then 2, 3 and 4 cards", tiles(mk("echo_show_8","clock"))==="Clock,Clock + 2 Cards,Clock + 3 Cards,Clock + 4 Cards" && tiles(mk("echo_show_5","clock"))==="Clock,Clock + 2 Cards,Clock + 3 Cards,Clock + 4 Cards");
-  ok("Each layout shows that many card boxes", cards(mk("echo_show_8","controls"))===2 && cards(mk("echo_show_8","controls3"))===3 && cards(mk("echo_show_8","controls4"))===4 && cards(mk("echo_show_5","controls3"))===3);
+  ok("Tablets offer Clock, then 2, 3 and 4 cards; a small screen offers Clock and 2 cards", ["echo_show_8","tablet"].every(d=>tiles(mk(d,"clock"))==="Clock,Clock + 2 Cards,Clock + 3 Cards,Clock + 4 Cards") && tiles(mk("echo_show_5","clock"))==="Clock,Clock + 2 Cards");
+  ok("Each layout shows that many card boxes, at most two on a small screen", cards(mk("echo_show_8","controls"))===2 && cards(mk("echo_show_8","controls3"))===3 && cards(mk("echo_show_8","controls4"))===4 && cards(mk("echo_show_5","controls3"))===2);
   const e=mk("echo_show_8","clock"); [...e.querySelectorAll(".tile")][2].click();
   ok("Choosing Clock + 3 Cards adds a second home screen with 3 card boxes; Clock stays the first", e._config.pages.home.screens.map(x=>x.layout).join()==="clock,controls3" && e._config.pages.home.layout==="clock" && cards(e)===3 && [...e.querySelectorAll(".tile")].filter(t=>t.classList.contains("sel")).length===2);
   [...e.querySelectorAll(".tile")][0].click();
@@ -203,8 +203,8 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("Cards are kept per screen: changing the second screen leaves the first alone", e._config.pages.home.screens[0].quick_buttons[0].entity!=="light.second" && e._config.pages.home.screens[1].quick_buttons[0].entity==="light.second" && e._config.pages.home.quick_buttons===e._config.pages.home.screens[0].quick_buttons); }
 { const mk=(dev,layout)=>{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"}); e._config.device=dev; e._config.pages.home.layout=layout; e._config.pages.home.quick_buttons=[{entity:"sensor.a",display:"graph"},{entity:"input_number.d"},{entity:"light.c"},{entity:"sensor.b"}]; e._step=e._steps().indexOf("home"); e._render(); return e; };
   const dd=(e)=>[...e.querySelectorAll(".cardbox")].map(b=>[...b.querySelectorAll("ha-form")].some(f=>f.schema.some(x=>x.name==="display"))).join();
-  ok("With four cards there is no graph choice for any card, on either screen", dd(mk("echo_show_8","controls4"))==="false,false,false,false" && dd(mk("echo_show_5","controls4"))==="false,false,false,false");
-  ok("With two or three cards the choice is still there for sensors (and a number on the Show 8)", dd(mk("echo_show_8","controls3"))==="true,true,false" && dd(mk("echo_show_8","controls"))==="true,true" && dd(mk("echo_show_5","controls3"))==="true,false,false");
+  ok("With four cards there is no graph choice for any card, on either screen", dd(mk("echo_show_8","controls4"))==="false,false,false,false" && dd(mk("echo_show_5","controls4"))==="false,false");
+  ok("With two or three cards the choice is still there for sensors (and a number on the Show 8)", dd(mk("echo_show_8","controls3"))==="true,true,false" && dd(mk("echo_show_8","controls"))==="true,true" && dd(mk("echo_show_5","controls3"))==="true,false");
   const e=mk("echo_show_8","controls3"); [...e.querySelectorAll(".tile")][3].click(); [...e.querySelectorAll(".tile")][2].click();
   ok("Switching to four cards takes the graph choice away", dd(e)==="false,false,false,false"); }
 { const states={"select.k_calendar_view":{state:"Closed",attributes:{}},"select.k_camera_view":{state:"Closed",attributes:{}},"button.k_show_temp":{state:"unknown",attributes:{friendly_name:"K Show TEMP"}},"button.k_show_garden":{state:"unknown",attributes:{friendly_name:"K Show Garden"}}};

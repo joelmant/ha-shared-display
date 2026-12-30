@@ -876,6 +876,7 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-background { background-color: transparent !important; }`,
   // the icon in the top left corner without its circle, the name and state in the top right, like the other blocks
   ".bubble-media-player.bubble-wrapper { align-items: flex-start !important; }",
+  ".bubble-content-container { align-items: flex-start !important; margin: 0 !important; }", // Bubble centres the icon on the name and state
   ...tileIconCss(f, pal, ".bubble-main-icon-container", ".bubble-main-icon"),
   `.bubble-name-container { flex: 1 !important; min-width: 0 !important; margin: ${vh(f.pad)} ${vh(f.pad)} 0 ${vh(f.inner)} !important; text-align: right !important; display: block !important; }`,
   `.bubble-name { display: block !important; ${tileText(wide ? f.name : f.read, pal)} }`,

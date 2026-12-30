@@ -2,7 +2,7 @@
 
 A Home Assistant **dashboard strategy** for shared displays (wall tablets, small Pi screens, Echo-sized screens) in any room. It is a maintained fork of `TheStockPot/bedside-clock` v0.2.2 (MIT), renamed and extended for our own use.
 
-**Read before any work:** the private notes in `context/` (git-ignored, never committed): `context/DD-002.md` (the decision and the change list), `context/DSH-10.md` (setup steps and done condition), `context/trial-findings.md` (what the trial on the tablet showed). If `context/` is missing, stop and ask Joel for it.
+**Read before any work:** the design rules in `docs/design-standard.md`, and the private notes in `context/` (git-ignored, never committed): `context/DD-002.md` (the decision and the change list), `context/dsh-06-household.md` (the household side of the standard, and what is still to settle), `context/dsh-10-results.md` (the v0.3.0 release record and lessons), `context/DSH-10.md` (setup steps, historical), `context/trial-findings.md` (what the trial on the tablet showed). If `context/` is missing, stop and ask Joel for it.
 
 ---
 
@@ -22,7 +22,9 @@ A Home Assistant **dashboard strategy** for shared displays (wall tablets, small
 
 - **Never test on the dashboard a tablet is using** (the live one is named in `context/`). Use a separate test dashboard, not in the sidebar.
 - **Dev loop:** copy `dist/*.js` to the HA host under `/config/www/dev/`, register it as a dashboard resource (module) with a version query, and bump it on every change: `/local/dev/shared-display-strategy.js?v=<n>`. `/local/` is cached for 31 days, so an unchanged URL serves the old file.
-- **Before the rename is done, the fork and the original can't load together** (they register the same element name). Do the rename first.
+- **Never load the dev copy and the Marketplace copy together.** They register the same element names. Remove one before adding the other.
+- **Claude never touches the Home Assistant filesystem.** Joel copies and removes files there, including the dev copy.
+- **The tablet's page sensor can lag by about 30 seconds.** After sending the tablet back, wait for the sensor to show the normal page before calling the test finished.
 - **Check on the real screen:** with ha-mcp, open the test page on the tablet with `fully_kiosk.load_url`, wait a few seconds, read the screenshot image entity, then load the tablet's normal page again and confirm with another screenshot. Never change a tablet's Start URL for a test. Details in `context/`.
 - **Check the browser console** for errors from the strategy and from the cards it generates config for.
 - ha-mcp is in **Read Only Mode** by default. Ask Joel to switch it off for a test session and back on afterwards. Delete test dashboards and test helpers when done.

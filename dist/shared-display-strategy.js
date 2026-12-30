@@ -716,7 +716,7 @@ const weatherBlockCss = (rows, pal, radius) => [
   "ha-card div.forecast-item:nth-child(n+2) { display: none !important; }",
   `ha-card div.forecast-item div.forecast-item-label { order: 1; flex: 1; text-align: left !important; font-size: 4vh !important; opacity: 1 !important; color: ${pal.text} !important; }`,
   "ha-card div.forecast-item div.temp { order: 2; flex: none !important; font-size: 3.8vh !important; }",
-  "ha-card div.forecast-item div.templow { order: 3; flex: none !important; font-size: 3.8vh !important; opacity: 0.75; }",
+  `ha-card div.forecast-item div.templow { order: 3; flex: none !important; font-size: 3.8vh !important; opacity: 0.75; color: ${pal.text} !important; }`,
   "ha-card div.forecast-item div.forecast-image-icon { display: none !important; }",
   "",
 ].join("\n");

@@ -1440,6 +1440,7 @@ function calendarView(cfg, base) {
     now_color: cfg.palette.accent,
     event_font_size: vh(f.calendar.event),
     time_font_size: vh(f.read),
+    time_icon_size: vh(f.read),
     weekday_font_size: vh(f.read),
     day_font_size: vh(f.calendar.day),
     month_font_size: vh(f.read),
@@ -1485,7 +1486,12 @@ const shoppingCss = (pal, f) => {
     `ha-card ha-input::part(wa-base):focus-within { outline: none !important; box-shadow: 0 0 0 0.4vh ${pal.accent} !important; }`,
     `ha-card ha-input::part(wa-input) { font-size: ${vh(f.name)} !important; color: ${pal.text} !important; }`,
     `ha-card .addButton { --mdc-icon-button-size: ${vh(f.touch)}; --mdc-icon-size: ${vh(f.icon)}; color: ${pal.accent} !important; }`,
-    `ha-card ha-check-list-item { background: ${panel} !important; border-radius: ${BLOCK_RADIUS} !important; margin: 0 0 ${vh(f.inner)} !important; font-size: ${vh(f.name)} !important; min-height: ${vh(Math.max(9, f.touch))} !important; }`,
+    // ha-list-item-option is the row in current Home Assistant, ha-check-list-item in older versions
+    `ha-card :is(ha-list-item-option, ha-check-list-item) { --ha-row-item-min-height: ${vh(Math.max(9, f.touch))}; --ha-row-item-padding-block: 0; --ha-row-item-padding-inline: ${vh(f.pad)}; --ha-row-item-gap: ${vh(f.pad)}; --ha-checkbox-size: ${vh(f.read)}; --ha-checkbox-border-color: ${pal.text}; background: ${panel} !important; border-radius: ${BLOCK_RADIUS} !important; margin: 0 0 ${vh(f.inner)} !important; font-size: ${vh(f.name)} !important; color: ${pal.text} !important; min-height: ${vh(Math.max(9, f.touch))} !important; overflow: hidden !important; }`,
+    "ha-card .editRow .summary { display: block !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }",
+    `ha-card .editRow .column > :not(.summary) { font-size: ${vh(f.read)} !important; color: ${pal.text} !important; /* due date and notes */ }`,
+    `ha-card .editRow .due ha-svg-icon { --mdc-icon-size: ${vh(f.read)} !important; }`,
+    `ha-card .empty { font-size: ${vh(f.read)} !important; line-height: 1.3 !important; color: ${pal.text} !important; padding: 0 ${vh(f.pad)} !important; }`,
     "",
   ].join("\n");
 };

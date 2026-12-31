@@ -61,13 +61,25 @@ Use Advanced Digital Clock, not the original Digital Clock card. They share a na
 
 Optional: kiosk-mode hides the Home Assistant header, and hass-swipe-navigation lets you swipe between pages.
 
-## Backgrounds
+## Colours and background
 
-Choose a built-in gradient, no background, or a custom image URL such as `/local/background.jpg`. `{device}` in the URL is replaced with the device profile's name, for example `/local/background.{device}.jpg`.
+The colour scheme and the background are separate choices:
 
-Files under `/local/` can be opened without signing in to Home Assistant, so don't use private photos there.
+- **Colour scheme:** Earth tones, Ocean, Dusk, Forest, Sunrise or Graphite, or colours picked from your picture. You can change any of the colours.
+- **Light or dark:** dark by default. **Same as Home Assistant** follows the signed-in user's mode, and changes when the page is reloaded.
+- **Background:** the scheme's gradient, a picture, or none.
 
-The wizard picks colours from the background, and you can change any of them.
+Choose a picture from Home Assistant's media, or type an address such as `/local/background.jpg`. `{device}` in the address is replaced with the device profile's name, for example `/local/background.{device}.jpg`.
+
+**Private photos:** use pictures from **My media**, which can only be opened by someone signed in. Files under `/local/`, and pictures under **Image upload**, can be opened without signing in.
+
+Weather and Calendar show their text straight on the picture. If it is hard to read, lower the image brightness.
+
+## Several displays on one dashboard
+
+Give each display its own Home Assistant user, then add it on the wizard's **Displays** step. Each entry can have its own screen type, picture and start page. Anything left blank uses the dashboard's setting, and so does everyone who isn't listed.
+
+The start page is used when the display opens the dashboard's address without a page name, such as `/dashboard-example`. An address that ends in a page name always opens that page.
 
 ## Hiding the header
 

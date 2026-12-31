@@ -2,7 +2,7 @@
 
 What a shared display built with this strategy should look like and how it should behave. A shared display is a wall tablet, a small Raspberry Pi screen or a smart display that several people use, often from across the room.
 
-- Describes **v0.5.0** ("Now") and what later releases must reach ("Standard").
+- Describes **v0.6.0** ("Now") and what later releases must reach ("Standard").
 - Rules have IDs (`T-1`, `L-3`). Quote the ID in commits and reviews.
 - `vh` is 1% of the screen height. Pixels are CSS pixels.
 - Example sizes in pixels are for the reference sizes in L-1: `tablet` 1340 × 800, `small` 788 × 394.
@@ -12,7 +12,7 @@ What a shared display built with this strategy should look like and how it shoul
 
 | Mark | Meaning |
 |---|---|
-| No mark | Read from the v0.5.0 strategy code |
+| No mark | Read from the v0.6.0 strategy code |
 | **[Card]** | What a third-party card does by itself. Checked in Bubble Card 3.4.3 and Navbar Card 1.8.0. Can change when the card is updated |
 | **[Trial]** | Seen on one 1340 × 800 tablet with a glass-style theme, December 2026. **Not in the strategy code, and not proof of how it behaves elsewhere.** Check again before relying on it |
 
@@ -22,16 +22,17 @@ Numbers in the "Standard" column and in the rules are design targets. The `table
 
 ### Where values come from now
 
-| Kind | Now (v0.5.0) | Source in `dist/shared-display-strategy.js` |
+| Kind | Now (v0.6.0) | Source in `dist/shared-display-strategy.js` |
 |---|---|---|
-| Colours | Five, picked from the background image or gradient. The user can change each one in the wizard | `resolvePalette()`, `paletteFromClusters()`, `applyPaletteOverride()` |
-| Panel colours | Worked out from those five and darkened until text is readable | `panelBg()`, `solidBg()`, `darkenFor()` |
+| Colours | Five, from the chosen colour scheme or picked from the background picture. The user can change each one in the wizard | `SCHEMES`, `resolvePalette()`, `paletteFromClusters()`, `applyPaletteOverride()` |
+| Panel colours | Worked out from those five, and darkened (dark set) or lightened (light set) until text is readable | `panelBg()`, `solidBg()`, `darkenFor()`, `lightenFor()` |
 | Navbar and page text colours | The palette's `text` | `inkVars()` |
 | Font sizes | One set per form factor, in `vh`. The running timer view still has some of its own | `FORMS` |
 | Corner radius | `3vh` on every card, `999px` on buttons and bars inside a card | `BLOCK_RADIUS`, `PILL` |
 | Spacing | `edge`, `gap`, `pad` and `inner` | `SPACING`, `pagePadding()` |
 | Surfaces | Set by the strategy on every card, so a theme can't restyle them | `surfaceCss()` |
-| Light and dark | Not handled. The same colours are used in both | None |
+| Light and dark | Two sets from the same five colours. `color_mode` is `dark` (default), `light` or `auto` | `paletteFor()`, `lightGradient()` |
+| Background | The scheme's gradient, a picture or none, chosen apart from the colours | `backgroundFor()` |
 
 Most of this CSS reaches the cards through card-mod or Bubble Card's `styles` option.
 
@@ -48,7 +49,11 @@ Most of this CSS reaches the cards through card-mod or Bubble Card's `styles` op
   | `ink` | Text on `accent` |
   | `text` | Text and icons on panels |
 
+  The colour scheme and the background are separate choices. A scheme's colours can be used over any picture, or the colours can come from the picture.
+
 - **T-3 Contrast.** Text is at least 4.5:1 against its panel. Large shapes such as slider fills are at least 3:1.
+
+  Weather and Calendar have no panel, so over a picture their contrast depends on the picture and its brightness setting. Look at both pages on the display after changing either.
 - **T-4 Radius.** Every card has the same corner radius, `3vh`, set by the strategy and not by the theme (24px on `tablet`, 12px on `small`). Inside a card, buttons and bars may use the `pill` radius (`999px`). No other radii.
 - **T-5 Spacing.** Four values, used everywhere:
 
@@ -64,8 +69,10 @@ Most of this CSS reaches the cards through card-mod or Bubble Card's `styles` op
   | | Dark set | Light set |
   |---|---|---|
   | Panel | `track`, darkened as now, 80% opaque | `accent` mixed 85% towards white, 80% opaque |
-  | Text on panels | `text` | `ink` |
+  | Text on panels | `text` | `ink`, or near-black when `ink` is too light |
   | Contrast | T-3 | T-3 |
+
+  **Now:** as above. In the light set, `accent` is darkened to 3:1 where it marks something on a panel, and gradients are lightened. A picture fades towards the page colour of the set in use, even when the Home Assistant theme is in the other mode. `auto` is read when the page loads (gap 32).
 
 - **T-8 Theme independence.** The strategy sets every surface it needs (background, border, shadow, radius, glass layer) on the cards it generates. A page must look right on the default theme and on a glass-style theme.
 
@@ -86,13 +93,13 @@ All components follow these rules:
 
   "On" includes open, opening, closing, unlocked, unlocking, cleaning, mowing and active. Scenes, scripts and buttons have no on or off, so they only say when they are unavailable.
 
-  **Now:** as above, with two exceptions. Tapping an unavailable tile still does its normal action, and Shopping rows and Calendar have no pressed look of their own.
+  **Now:** as above, with one exception: tapping an unavailable tile still does its normal action.
 - **C-2 Proportions.** Text and icons are never stretched or squashed. Their width-to-height ratio is within 5% of the same text or icon in a plain card on the same screen.
 - **C-3 Touch.** Hold opens the entity's details. Tap does the most useful thing for that kind of entity.
 
 ### Clock header
 
-| | Now (v0.5.0) | Standard |
+| | Now (v0.6.0) | Standard |
 |---|---|---|
 | Card | Advanced Digital Clock | Same |
 | Size | Beside blocks: time 19vh, date 5vh (`small`: 26vh and 9vh, with a short date). Clock only: time 29vh, date 7vh (`small`: 32vh and 9vh) | Time at least `glance`, date at least `read` |
@@ -103,7 +110,7 @@ All components follow these rules:
 
 ### Room and control tile
 
-| | Now (v0.5.0) | Standard |
+| | Now (v0.6.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `button` type | Same |
 | Size | One quadrant (4 rows, 42.5vh with the navbar), or half a quadrant | Same grid |
@@ -117,7 +124,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Sensor tile
 
-| | Now (v0.5.0) | Standard |
+| | Now (v0.6.0) | Standard |
 |---|---|---|
 | Card | Mini Graph Card for a graph, Bubble Card for a value | Same |
 | Size | Graph: a full quadrant. Value: full or half | Same |
@@ -128,7 +135,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Media tile (Music Assistant and other players)
 
-| | Now (v0.5.0) | Standard |
+| | Now (v0.6.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `media-player` type | Same, or Home Assistant's own media control card |
 | Size | Full quadrant, or half with play/pause only | Same |
@@ -142,16 +149,16 @@ Cards that load code, fonts or CSS from outside the Home Assistant server are no
 
 ### Navbar
 
-| | Now (v0.5.0) | Standard |
+| | Now (v0.6.0) | Standard |
 |---|---|---|
 | Card | Navbar Card, floating, right side | Same |
 | Size | `tablet`: 68px buttons, 36px icons, up to 7 buttons. `small`: 56px buttons, 28px icons, up to 5. 8px gap | `tablet`: 68px buttons, up to 7. `small`: 56px buttons, up to 5. Extra pages go into "More" |
 | Padding | Not set by the strategy. 12px top and bottom, 8px at the sides **[Card]** | 12px top and bottom, 8px at the sides, 8px between buttons |
 | Labels | The wizard offers text labels under the icons, but they never appear: Navbar Card needs its own `show_labels` option, which the strategy doesn't set | The option works, or is removed |
 | Radius | `3vh` | T-4 |
-| States | Current page: icon in `accent`, on a 30% `accent` background. Light button turns yellow when on. Pressed as C-1 | Current page: same. Light button: a different icon for on and off, using `accent` and not yellow (T-2) |
+| States | Current page: icon in `accent`, on a 30% `accent` background. Light button turns yellow when on, or dark amber in the light set. Pressed as C-1 | Current page: same. Light button: a different icon for on and off, using `accent` and not yellow (T-2) |
 
-The highlight changes with the background, because `accent` is picked from it. A light blue highlight on a photo with a pale sky is correct.
+The highlight changes with the colour scheme. With colours from the picture, `accent` is picked from it. A light blue highlight on a photo with a pale sky is correct.
 
 ## 3. Layouts by form factor
 
@@ -215,9 +222,22 @@ Tile text once looked squashed and the clock's digits narrow in screenshots take
   | Background | An image reference |
   | Start page | `home` |
 
-- **D-2 Fallback.** A user with no entry gets the dashboard's default settings.
-- **D-3 `{device}` is not an identity.** `{device}` in a background URL becomes the profile name (such as `echo_show_8`). Two tablets on the same profile get the same picture, so it can't tell displays apart.
-- **D-4 Start URL.** It only opens the first page. Until the strategy supports a start page per user, the Start URL sets it. It carries no settings, because URL parameters are lost when the navbar changes page.
+- **D-2 Fallback.** A user with no entry gets the dashboard's default settings. So does any setting left blank in an entry.
+
+  **Now:** D-1 and D-2 as above, in `displays`, set on the wizard's **Displays** step:
+
+  ```yaml
+  displays:
+    - user: <user ID, or display name>
+      name: Example Display User # a label only
+      device: tablet
+      custom_background: media-source://media_source/local/example.jpg
+      start_page: weather
+  ```
+
+  The wizard stores the user's ID, so renaming the user doesn't break the entry.
+- **D-3 `{device}` is not an identity.** `{device}` in a background URL becomes the profile name (such as `echo_show_8`). Two tablets on the same profile get the same picture, so it can't tell displays apart. Use an entry in `displays` for that.
+- **D-4 Start URL.** It only opens the first page, and carries no settings, because URL parameters are lost when the navbar changes page. If it has no page name (`/dashboard-example`), it opens the user's `start_page`, or the first page without one. If it names a page (`/dashboard-example/home`), that page always opens.
 - **D-5 Hiding the header.** Kiosk Mode hides it by user, in a block beside `strategy:`. Saving the wizard must keep that block, and any other top-level setting.
 
   ```yaml
@@ -237,7 +257,7 @@ Tile text once looked squashed and the clock's digits narrow in screenshots take
 
   A generated block replaces the dashboard's own while it is chosen, so shared displays use `managed`.
 
-- **D-6 Private pictures.** Files under `/local/` can be opened without signing in. Backgrounds that shouldn't be public use a media-source reference once the strategy supports it.
+- **D-6 Private pictures.** Files under `/local/` can be opened without signing in. Backgrounds that shouldn't be public use a media-source reference to Home Assistant's own media folder (**My media**). Pictures under **Image upload** are served without sign-in too, although the media picker lists them, so the wizard offers no upload.
 
 ## 6. Bubble Card modules
 
@@ -263,13 +283,10 @@ The strategy itself needs no modules.
 
 ## 8. Gap list
 
-Where v0.5.0 doesn't meet the standard. Numbers are never reused.
+Where v0.6.0 doesn't meet the standard. Numbers are never reused.
 
-| # | Gap in v0.5.0 | Rules | Release |
+| # | Gap in v0.6.0 | Rules | Release |
 |---|---|---|---|
-| 12 | Choosing a custom background replaces the colour scheme | T-2 | J-2 |
-| 13 | Backgrounds must be a fixed URL. No media-source support | D-6 | J-2 |
-| 14 | Background can't differ between displays on one dashboard | D-1, D-2, D-3 | J-2 |
 | 15 | The navbar light button can only toggle one light | C-3 | J-4/J-5 |
 | 16 | Navbar items can't be shown or hidden by condition | N-2 | J-4/J-5 |
 | 17 | Running countdown is 7vh, about half of `glance` | L-6 | F-3 |
@@ -277,13 +294,25 @@ Where v0.5.0 doesn't meet the standard. Numbers are never reused.
 | 19 | Media tile hides title and artist. No music page | Media tile | J-3 |
 | 20 | Home cards can't be shown or hidden by Home Assistant | N-2 | J-6/J-7 |
 | 21 | No supported way for Home Assistant to choose a display's page | D-4 | J-6/J-7 |
-| 23 | No light and dark colour sets | T-7 | J-2 |
-| 24 | Form factor and start page can't be set per user | D-1 | J-2 |
-| 26 | The navbar light button shows its state by colour alone, in a fixed yellow | C-1, T-2 | J-4/J-5 |
+| 26 | The navbar light button shows its state by colour alone, in a fixed yellow (dark amber in the light set) | C-1, T-2 | J-4/J-5 |
 | 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | J-4/J-5 |
 | 29 | Tapping an unavailable tile still does its normal action. The tap can't depend on the state | C-1 | J-4/J-5 |
-| 30 | Shopping rows and Calendar have no pressed look of their own | C-1 | J-2 |
 | 31 | Cameras, Baby monitor, the Climate pop-up and the running timer view still have some sizes of their own | T-1 | Running timer: F-3. Climate pop-up: J-4/J-5. Cameras and Baby monitor: not planned |
+| 32 | `auto` is read when the page loads. A change of light or dark mode shows after a reload | T-7 | Not planned: following it live needs a hook Home Assistant has deprecated |
+| 33 | One image brightness for both sets, so a brighter picture in light mode is also brighter in dark mode with `auto` | T-3, T-7 | To decide |
+| 34 | The text on the Timer's secondary buttons, such as Custom, is under 4.5:1 in the dark set on Ocean (2.7), Dusk (2.9) and Forest (2.2) | T-3 | To decide |
+| 35 | The Climate pop-up is always dark | T-7 | J-4/J-5 |
+
+### Closed in v0.6.0 (J-2)
+
+| # | Gap in v0.5.0 | How it was closed |
+|---|---|---|
+| 12 | Choosing a custom background replaced the colour scheme | Colour scheme and background are separate settings. Old settings are converted, and look the same when Home Assistant is in dark mode |
+| 13 | Backgrounds had to be a fixed URL | Media-source references work, and Home Assistant fetches a fresh signed link on each load. See D-6 |
+| 14 | Background couldn't differ between displays on one dashboard | An entry per user in `displays`. See D-1 |
+| 23 | No light and dark colour sets | Two sets behind the same names. See T-7 |
+| 24 | Form factor and start page couldn't be set per user | As gap 14. See D-1 and D-4 |
+| 30 | Shopping rows and Calendar had no pressed look of their own | As C-1, in place of the cards' own ripple |
 
 ### Closed in v0.5.0 (J-1/F-5)
 

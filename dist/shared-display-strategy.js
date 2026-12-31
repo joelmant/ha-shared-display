@@ -460,7 +460,7 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
         tap_action: { action: "toggle", entity: light },
         hold_action: { action: "more-info", entity: light },
         icon_color:
-          "[[[\n  return hass.states['" + light + "']?.state === 'on' ? 'yellow' : 'var(--primary-text-color)';\n]]]\n",
+          "[[[\n  return hass.states['" + light + "']?.state === 'on' ? '" + (cfg.palette && cfg.palette.light ? LAMP_ON_LIGHT : "yellow") + "' : 'var(--primary-text-color)';\n]]]\n",
       }
     : null;
   const routes = layoutNavbarRoutes(pages, lightRoute, formOf(cfg.device).maxButtons, tail);
@@ -476,6 +476,7 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
     card.styles = [
       `:host { --navbar-background-color: ${panelBg(pal)} !important; ${inkVars(pal)} }`,
       `.navbar { --navbar-primary-color: ${pal.mark || pal.accent}; } /* the selected page uses the background's accent colour */`,
+      ...(pal.light ? [`.route { --icon-primary-color: ${mixHex(pal.text, pal.track, 0.3)}; }`] : []), // the theme's grey for the other pages is too faint on a light panel
       surfaceCss(panelBg(pal), BLOCK_RADIUS, ".navbar-card"), // the same panel and corners as the blocks
       `.popup-item.active .button${OWN} { background: color-mix(in srgb, ${pal.accent} 30%, ${solidBg(pal, pal.track)}) !important; }`,
       `.navbar.desktop { --navbar-route-icon-size: ${nb.icon}px; }`,
@@ -757,6 +758,8 @@ export function paletteFor(pal, light) {
 // The only two corner radii: every card, and round buttons and bars inside a card.
 const BLOCK_RADIUS = "3vh";
 const PILL = "999px";
+// The navbar light button while the light is on, in the light set: plain yellow can't be seen on a light panel.
+const LAMP_ON_LIGHT = "#8A5000";
 
 /* ---- Surfaces: a theme can restyle every card, often with !important and its own ::before layer, so load order used to decide
    what a card looked like. OWN adds the weight of an id to a selector (no element has this id), so these rules always win. ---- */

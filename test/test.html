@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><pre id="out">running</pre>
 <script>window.addEventListener("error", e => { document.getElementById("out").textContent = "ERROR " + e.message + " (line " + e.lineno + ")"; });</script>
 <script type="module">
-import { ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, paletteFor, palettePreset, resolvePalette, uses12Hour } from "../dist/shared-display-strategy.js";
+import { ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, paletteFor, forDisplay, palettePreset, resolvePalette, uses12Hour } from "../dist/shared-display-strategy.js";
 const res = []; const ok = (n, c) => res.push((c ? "PASS " : "FAIL ") + n);
 // the navbar card is wrapped together with the climate pop-up, so search for it
 const findNav = (n) => { if (Array.isArray(n)) { for (const i of n) { const r = findNav(i); if (r) return r; } return null; } if (n && typeof n === "object") { if (n.type === "custom:navbar-card") return n; for (const v of Object.values(n)) { const r = findNav(v); if (r) return r; } } return null; };
@@ -391,7 +391,7 @@ ok("new settings are kept, invalid ones fall back, and converting twice changes 
 // a real picture, half pale blue and half near-black, so its colours differ from every scheme's
 const picUrl = (() => { const c = document.createElement("canvas"); c.width = c.height = 40; const x = c.getContext("2d"); x.fillStyle = "#88aacc"; x.fillRect(0, 0, 40, 40); x.fillStyle = "#101820"; x.fillRect(0, 0, 40, 18); return c.toDataURL(); })();
 // generate() waits for cards that are still loading, so stand-ins are registered (these tests come last: others count the missing cards)
-for (const d of missingDependencies(normaliseConfig(full))) if (!customElements.get(d.element)) customElements.define(d.element, class extends HTMLElement { static getStubConfig() { return {}; } });
+for (const d of missingDependencies(normaliseConfig({ ...full, pages: { ...full.pages, timer: { enabled: true } } }))) if (!customElements.get(d.element)) customElements.define(d.element, class extends HTMLElement { static getStubConfig() { return {}; } });
 const Strategy = customElements.get("ll-strategy-dashboard-shared-display");
 const wsHass = (answer) => { const calls = []; return { ...hass, calls, callWS: async (m) => { calls.push(m); return answer(m, calls.length); } }; };
 const strat = (over, h) => Strategy.generate({ ...full, ...over }, h).then((d) => d.views[0]);
@@ -409,6 +409,17 @@ const strat = (over, h) => Strategy.generate({ ...full, ...over }, h).then((d) =
   const w = await strat(o, h), p = await strat({ ...o, color_scheme: "picture" }, h);
   ok("a scheme with a picture: automatic brightness is worked out from the picture, not from the scheme", h.calls.length === 1 && w.background.opacity === p.background.opacity && nav(w) === nav(v)); }
 ok("background none: the scheme's colours with nothing behind the cards", (() => { const v = generateDashboard({ ...full, color_scheme: "ocean", background: "none" }, hass).views[0]; return !("background" in v) && findNav(v).styles === findNav(generateDashboard({ ...full, color_scheme: "ocean" }, hass).views[0]).styles; })());
+// settings per display, by the signed-in user (J-2, D-1 and D-2)
+{ const own = { user: "id-1", name: "Example One", device: "echo_show_5", custom_background: "/local/one.jpg", start_page: "timer" }, raw = { ...full, device: "tablet", color_scheme: "ocean", background_opacity: 40, pages: { ...full.pages, timer: { enabled: true, presets: [1] } } };
+  const as = (user, over = {}) => Strategy.generate({ ...raw, displays: [own, { user: "Example Two", start_page: "home" }], ...over }, { ...hass, user });
+  const plain = await Strategy.generate(raw, hass), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), paths = (d) => d.views.map((v) => v.path).join();
+  const one = await as({ id: "id-1", name: "Renamed" });
+  ok("a listed user gets their own screen and picture, and keeps the dashboard's colours", one.views.find((v) => v.path === "home").background.image === "/local/one.jpg" && findNav(one).styles.includes("max-width: 56px") && findNav(plain).styles.includes("max-width: 68px") && one.views.find((v) => v.path === "timer").cards[0].cards[0].card_mod.style.includes(palettePreset(normaliseConfig({ color_scheme: "ocean" })).accent));
+  ok("everyone else gets the dashboard's settings, and so does everyone when no user is known", same(await as({ id: "id-9", name: "Someone" }), plain) && same(await as(undefined), plain) && same(await as({ id: "id-9", name: "" }, { displays: [{ user: "", start_page: "timer" }, {}] }), plain));
+  ok("a display is found by id first, then by display name", forDisplay(normaliseConfig({ displays: [{ user: "B", device: "tablet" }, { user: "x", device: "echo_show_8" }] }), { user: { id: "x", name: "B" } }).device === "echo_show_8" && forDisplay(normaliseConfig({ displays: [{ user: " B ", device: "tablet" }] }), { user: { id: "x", name: "B" } }).device === "tablet");
+  ok("the start page comes first, the others follow in the same loop, and the setup page stays last", (() => { const a = paths(plain).split(","), b = paths(one).split(","), i = a.indexOf("timer"); return i > 0 && b[0] === "timer" && b.at(-1) === "setup" && b.join() === [...a.slice(i, -1), ...a.slice(0, i), "setup"].join(); })());
+  ok("a start page that doesn't exist, is off or is the setup page is ignored", (await Promise.all(["nope", "calendar", "setup", "zones"].map((start_page) => as({ id: "id-1" }, { displays: [{ user: "id-1", start_page }] })))).every((d) => paths(d) === paths(plain)));
+  ok("an unknown screen in an entry is ignored, and bad entries don't break the dashboard", same(await as({ id: "id-1" }, { displays: [null, "x", { user: "id-1", device: "constructor" }] }), plain) && normaliseConfig({ displays: "x" }).displays.length === 0); }
 document.getElementById("out").textContent = res.join("\n");
 window.__done = true;
 </script>

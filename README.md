@@ -71,7 +71,13 @@ The wizard picks colours from the background, and you can change any of them.
 
 ## Hiding the header
 
-The wizard's header option uses kiosk-mode and only works on small screens. On larger tablets, turn it off and set up kiosk-mode yourself at the top level of the dashboard configuration:
+This needs the kiosk-mode card. The wizard's **Visual settings** step has three choices:
+
+- **Managed by Kiosk Mode** (default): the dashboard's own `kiosk_mode` block decides. Without one, the header is shown.
+- **Hidden:** hidden on every screen size, except for the users you list. Use their display names. To see the header again, add `?disable_km` to the dashboard's address.
+- **Shown:** always shown, even if the dashboard has its own `kiosk_mode` block.
+
+To choose by user, or to hide the sidebar too, keep **Managed by Kiosk Mode** and add a block at the top level of the dashboard configuration, beside `strategy:`. Saving the wizard keeps it.
 
 ```yaml
 kiosk_mode:

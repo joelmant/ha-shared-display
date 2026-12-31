@@ -40,7 +40,14 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:shared-display-setup-card"});
   e._step=e._steps().indexOf("kiosk"); e._render();
-  ok("Visual settings: a header toggle, and a note that it only applies on small screens", e.querySelector("h2").textContent==="Visual settings" && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("hide_header") && JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name))).includes("header_users") && e.textContent.includes("only hidden on small screens"));
+  { const tile=(t)=>[...e.querySelectorAll(".tile")].find(x=>x.querySelector(".t").textContent===t), sel=()=>[...e.querySelectorAll(".tile.sel .t")].map(x=>x.textContent).join(), names=()=>JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema.map(x=>x.name)));
+    ok("Visual settings: three header choices, managed by default, with no names field", e.querySelector("h2").textContent==="Visual settings" && e.querySelectorAll(".tile").length===3 && sel()==="Managed by Kiosk Mode" && names()==="[]");
+    tile("Hidden").click(); ok("Hidden asks who still sees the header and says how to get it back", e._config.header==="hidden" && sel()==="Hidden" && names()==='[["header_users"]]' && e.textContent.includes("?disable_km"));
+    e.querySelector("ha-form").dispatchEvent(new CustomEvent("value-changed",{detail:{value:{header_users:"Alex"}}})); ok("The names are saved", e._config.header_users==="Alex");
+    ok("No warning when the dashboard has no kiosk_mode block", !e.querySelector(".err"));
+    e._hasKioskBlock=true; e._render(); const w1=!!e.querySelector(".err"); tile("Shown").click(); const w2=!!e.querySelector(".err"); tile("Managed by Kiosk Mode").click();
+    ok("With a kiosk_mode block, Hidden and Shown warn that they are used instead of it; Managed doesn't", w1 && w2 && !e.querySelector(".err") && e._config.header==="managed");
+    e._step=e._steps().indexOf("review"); e._render(); ok("The review names the header choice", [...e.querySelectorAll(".sum")].some(r=>r.textContent==="HeaderManaged by Kiosk Mode")); }
   e._step=e._steps().indexOf("deps"); e._render(); ok("The first step lists the optional kiosk-mode card", e.textContent.includes("kiosk-mode (optional)"));
   e._step=e._steps().indexOf("navbar"); e._render();
   const fields=()=>JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name)));
@@ -273,6 +280,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   const block={user_settings:[{users:["Example Display User"],kiosk:true}]};
   const dash=(over={})=>({strategy:{type:"custom:shared-display",configured:true,device:"echo_show_8",background:"ocean"},kiosk_mode:block,...over});
   { const t=await mk(()=>dash({example_key:{a:[1,2]}})); t.e._change(c=>{c.background="dusk";}); await t.save(); const c=t.saves()[0]?.config||{};
+    ok("The wizard notices the dashboard's own kiosk_mode block", t.e._hasKioskBlock===true);
     ok("Save keeps kiosk_mode and any other top-level key, and replaces only strategy", t.saves().length===1 && Object.keys(c).sort().join()==="example_key,kiosk_mode,strategy" && JSON.stringify(c.kiosk_mode)===JSON.stringify(block) && JSON.stringify(c.example_key)==='{"a":[1,2]}' && c.strategy.type==="custom:shared-display" && c.strategy.configured===true && c.strategy.device==="echo_show_8" && c.strategy.background==="dusk" && t.reloads()===1); }
   { const t=await mk((n)=>n===1?{strategy:dash().strategy}:dash()); await t.save();
     ok("A top-level key added while the wizard was open is kept: the config is read again, uncached, before saving", JSON.stringify(t.saves()[0]?.config.kiosk_mode)===JSON.stringify(block) && t.calls.filter(c=>c.type==="lovelace/config")[1].force===true); }

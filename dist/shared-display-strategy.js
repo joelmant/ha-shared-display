@@ -121,7 +121,8 @@ const DEFAULT_CONFIG = {
   page_order: [], // the order of the pages in the navbar, the wizard and when swiping; pages missing from it follow in the default order
   dashboard_path: "",
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
-  kiosk: { hide_header: true, header_users: "" }, // hide the Home Assistant header (kiosk-mode), only on small screens
+  header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
+  header_users: "", // with header "hidden": display names of the users who still see it, comma separated
   navbar: { light_entity: "", hide: false, shortcuts: [] }, // hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
@@ -235,6 +236,29 @@ export function uses12Hour(cfg, hass) {
   }
 }
 
+export const HEADER_MODES = ["managed", "hidden", "shown"];
+
+// Up to v0.4.0 the header was set by kiosk: { hide_header, header_users }. hide_header: false meant "leave it alone", so it becomes "managed".
+function migrateHeader(cfg, raw) {
+  const old = raw && raw.kiosk;
+  if (isObj(old)) {
+    if (raw.header === undefined) cfg.header = old.hide_header === false ? "managed" : "hidden";
+    if (raw.header_users === undefined) cfg.header_users = old.header_users;
+  }
+  delete cfg.kiosk;
+  if (!HEADER_MODES.includes(cfg.header)) cfg.header = "managed";
+  cfg.header_users = String(cfg.header_users || "");
+}
+
+// The kiosk_mode to generate, or undefined for "managed". Home Assistant puts generated keys over the dashboard's own, so even an empty
+// kiosk_mode would replace the user's block. Every user_settings entry needs `users`: Kiosk Mode stops with an error without it.
+function headerKioskMode(cfg) {
+  if (cfg.header === "shown") return { hide_header: false };
+  if (cfg.header !== "hidden") return undefined;
+  const users = cfg.header_users.split(",").map((s) => s.trim()).filter(Boolean);
+  return { hide_header: true, ...(users.length ? { user_settings: [{ users, hide_header: false }] } : {}) };
+}
+
 export const HOME_LAYOUTS = ["clock", "controls", "controls3", "controls4"]; // the kinds of home screen
 
 export function normaliseConfig(raw) {
@@ -245,6 +269,7 @@ export function normaliseConfig(raw) {
   if (!BACKGROUNDS[cfg.background]) cfg.background = "earth";
   if (!TIME_FORMATS.some(([v]) => v === String(cfg.time_format))) cfg.time_format = "auto";
   cfg.time_format = String(cfg.time_format);
+  migrateHeader(cfg, raw);
   // the home screens: older configs have one (layout + quick_buttons). Each layout appears once; layout and quick_buttons mirror the first screen.
   const h = cfg.pages.home;
   const seen = new Set();
@@ -1220,8 +1245,6 @@ function babyView(cfg, base) {
   };
 }
 
-// the widest screen that counts as small (an 8 inch smart display is about 960px wide); wider windows, such as a desktop, keep the header
-const KIOSK_MEDIAQUERY = "(max-width: 1000px)";
 const camerasGrid = (cfg) => !isSmall(cfg.device) && cfg.pages.cameras.layout === "grid";
 
 function camerasView(cfg, base) {
@@ -1756,16 +1779,8 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette) {
     result.swipe_nav = { enable: true, animate: "swipe", animate_duration: 200, wrap: true, skip_tabs: "" };
   }
 
-  // the header is only hidden on narrow screens, so a desktop browser still shows it
-  if (cfg.kiosk.hide_header) {
-    const users = String(cfg.kiosk.header_users || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    result.kiosk_mode = { user_settings: [{ mediaquery: KIOSK_MEDIAQUERY, hide_header: true }] };
-    // the listed users still see the header (a later setting wins)
-    if (users.length) result.kiosk_mode.user_settings.push({ users, hide_header: false });
-  }
+  const kioskMode = headerKioskMode(cfg);
+  if (kioskMode) result.kiosk_mode = kioskMode;
   return result;
 }
 
@@ -1790,8 +1805,7 @@ const LABELS = {
   background_opacity: "Image brightness % (0 = automatic; lower is darker)",
   show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
-  hide_header: "Hide the Home Assistant header on small screens",
-  header_users: "Users who still see the header (comma separated)",
+  header_users: "Users who still see the header (display names, comma separated)",
   light_entity: "Light toggle (optional)",
   hide: "Hide the navbar and swipe left or right between pages instead",
   weather: "Weather entity (optional)",
@@ -1833,7 +1847,7 @@ const STEP_INFO = {
   timer: ["Timer page", "Voice timers and quick-start buttons."],
   shopping: ["Shopping list page", "Choose the list to show."],
   navbar: ["Navigation", "Choose how people move between pages."],
-  kiosk: ["Visual settings", "Hide the Home Assistant header."],
+  kiosk: ["Visual settings", "Choose what happens to the Home Assistant header."],
   review: ["All set", "Review your choices and finish."],
 };
 
@@ -1898,6 +1912,12 @@ const EDITOR_CSS = `
   .sd .sum span:first-child { color: var(--secondary-text-color); }
   .sd details { margin-top: 16px; } .sd summary { cursor: pointer; color: var(--secondary-text-color); }
 `;
+
+const HEADER_INFO = {
+  managed: ["Managed by Kiosk Mode", "The dashboard's own kiosk_mode block decides. Without one, the header is shown."],
+  hidden: ["Hidden", "Hidden on every screen size, except for the users you list."],
+  shown: ["Shown", "Always shown on this dashboard."],
+};
 
 const PALETTE_INFO = {
   accent: ["Main colour", "Selected navbar icon, sliders and buttons"],
@@ -1992,7 +2012,9 @@ class SharedDisplayEditor extends HTMLElement {
   async _fetchSaved() {
     this._loadError = "";
     try {
-      const saved = { ...(await this._readDashboard(false)).strategy };
+      const dashboard = await this._readDashboard(false);
+      this._hasKioskBlock = !!dashboard.kiosk_mode;
+      const saved = { ...dashboard.strategy };
       delete saved.type;
       this._saved = saved;
       this._config = normaliseConfig(saved);
@@ -2676,14 +2698,26 @@ class SharedDisplayEditor extends HTMLElement {
   }
 
   _step_kiosk(body) {
-    const k = this._config.kiosk;
-    this._form(
-      body,
-      [{ name: "hide_header", selector: { boolean: {} } }, ...(k.hide_header ? [{ name: "header_users", selector: { text: {} } }] : [])],
-      k,
-      (v) => this._change((c) => Object.assign(c.kiosk, v), v.hide_header !== k.hide_header)
+    const c = this._config;
+    const grid = this._el("div", "tiles", undefined, body);
+    HEADER_MODES.forEach((mode) =>
+      this._tile(grid, c.header === mode, () => this._change((cfg) => (cfg.header = mode), true), (t) => {
+        this._el("div", "t", HEADER_INFO[mode][0], t);
+        this._el("div", "d", HEADER_INFO[mode][1], t);
+      })
     );
-    this._el("p", "note", "The header is only hidden on small screens (a window narrower than 1000px), so it still shows when you open the dashboard on a desktop. Hiding it needs the kiosk-mode card from the Marketplace. If you use Kiosk Satellite on this display, you can hide the Home Assistant header there instead, and you can leave this off.", body);
+    if (c.header === "hidden") {
+      const w = this._el("div", "", undefined, body);
+      w.style.marginTop = "16px";
+      this._form(w, [{ name: "header_users", selector: { text: {} } }], { header_users: c.header_users }, (v) =>
+        this._change((cfg) => (cfg.header_users = v.header_users || ""))
+      );
+      this._el("p", "note", "If you list nobody, the header is hidden for everyone, you included. To see it again, add ?disable_km to the dashboard's address.", body);
+    }
+    if (c.header !== "managed" && this._hasKioskBlock) {
+      this._el("p", "err", "This dashboard has its own kiosk_mode block. This choice is used instead of it. The block stays saved, and works again when you choose Managed by Kiosk Mode.", body);
+    }
+    this._el("p", "note", "Hiding the header needs the kiosk-mode card from the Marketplace. To hide the sidebar too, or to choose by user, use Managed by Kiosk Mode with your own kiosk_mode block. If you use Kiosk Satellite on this display, you can hide the header there instead.", body);
   }
 
   _step_review(body) {
@@ -2697,7 +2731,7 @@ class SharedDisplayEditor extends HTMLElement {
     row("Background", BACKGROUNDS[c.background].label);
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
-    row("Hide header", c.kiosk.hide_header ? "Yes (on small screens only)" : "No");
+    row("Header", HEADER_INFO[c.header][0]);
     row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
     // steps left incomplete (possible now that steps can be visited in any order), each one a button that goes to it
     const steps = this._steps();

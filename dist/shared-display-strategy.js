@@ -97,23 +97,24 @@ const vh = (n) => Math.round(n * 1000) / 1000 + "vh";
 // free). Pages stop 8px above the bottom of the screen, so the bottom padding is 8px less.
 const pagePadding = (f, noNavbar) => `${vh(f.edge)} ${noNavbar ? vh(f.edge) : `calc(${vh(f.gap)} + 4px)`} calc(${vh(f.edge)} - 8px) ${vh(f.edge)}`;
 
-/* Placeholder gradients; users can also supply their own image URL. */
-const BACKGROUNDS = {
+/* Colour schemes: five colours picked from a gradient, which is also the scheme's own background. "picture" picks them from the background picture. */
+const SCHEMES = {
   earth: { label: "Earth tones", css: "linear-gradient(135deg, #d9c5a3 0%, #b08968 55%, #7f5539 100%)" },
   ocean: { label: "Ocean", css: "linear-gradient(135deg, #a8dadc 0%, #457b9d 55%, #1d3557 100%)" },
   dusk: { label: "Dusk", css: "linear-gradient(135deg, #cdb4db 0%, #7b6fa8 55%, #2b2d57 100%)" },
   forest: { label: "Forest", css: "linear-gradient(135deg, #b7d3a8 0%, #588157 55%, #2d4a3a 100%)" },
   sunrise: { label: "Sunrise", css: "linear-gradient(135deg, #ffd6a5 0%, #f08a5d 55%, #b83b5e 100%)" },
   graphite: { label: "Graphite", css: "linear-gradient(135deg, #6c757d 0%, #343a40 55%, #111418 100%)" },
-  none: { label: "None", css: "" },
-  custom: { label: "Custom image URL", css: "" },
+  picture: { label: "From picture", css: "" },
 };
+const BACKGROUND_KINDS = { scheme: "The scheme's gradient", custom: "Picture", none: "None" };
 
 const DEFAULT_CONFIG = {
   configured: false,
   device: "echo_show_5",
-  background: "earth",
-  custom_background: "",
+  color_scheme: "earth", // where the colours come from: a built-in scheme, or "picture" (picked from the background picture)
+  background: "scheme", // what is behind the cards: "scheme" (its gradient), "custom" (custom_background) or "none"
+  custom_background: "", // a media-source:// ID (needs sign-in to open) or an image URL
   background_opacity: 0, // 0 = automatic (dimmed more for light images); otherwise the image opacity in % (lower = darker)
   palette_override: {}, // colours the user changed from the automatically picked palette: { accent, accent2, track, ink, text } (#RRGGBB)
   show_labels: true,
@@ -236,6 +237,20 @@ export function uses12Hour(cfg, hass) {
   }
 }
 
+// Up to v0.5.0 `background` chose the colours too: a gradient's name, "custom" or "none". Colours came from a custom picture, so that
+// becomes the "picture" scheme; so does "none", which has the same default colours.
+function migrateBackground(cfg, raw) {
+  const old = raw && raw.background;
+  if (raw && raw.color_scheme === undefined && old !== undefined && old !== "scheme") {
+    const plain = old === "custom" || old === "none";
+    cfg.color_scheme = plain ? "picture" : old;
+    cfg.background = plain ? old : "scheme";
+  }
+  if (!Object.hasOwn(SCHEMES, cfg.color_scheme)) cfg.color_scheme = "earth";
+  if (!Object.hasOwn(BACKGROUND_KINDS, cfg.background)) cfg.background = "scheme";
+  cfg.custom_background = String(cfg.custom_background || "").trim();
+}
+
 export const HEADER_MODES = ["managed", "hidden", "shown"];
 
 // Up to v0.4.0 the header was set by kiosk: { hide_header, header_users }. hide_header: false meant "leave it alone", so it becomes "managed".
@@ -266,7 +281,7 @@ export function normaliseConfig(raw) {
   // config it holds with the one the editor sends back to know whether Save is needed)
   const cfg = merge(JSON.parse(JSON.stringify(DEFAULT_CONFIG)), JSON.parse(JSON.stringify(raw || {})));
   if (!DEVICES[cfg.device]) cfg.device = "echo_show_5";
-  if (!BACKGROUNDS[cfg.background]) cfg.background = "earth";
+  migrateBackground(cfg, raw);
   if (!TIME_FORMATS.some(([v]) => v === String(cfg.time_format))) cfg.time_format = "auto";
   cfg.time_format = String(cfg.time_format);
   migrateHeader(cfg, raw);
@@ -525,9 +540,9 @@ export function paletteFromGradient(css) {
   return stops.length ? paletteFromClusters(stops.map((rgb) => ({ rgb, w: 1 / stops.length }))) : { ...DEFAULT_PALETTE };
 }
 
-// Palette that needs no image loading (gradients, no background). Custom images are read by resolvePalette.
+// The colours of a built-in scheme, which need no picture. The "picture" scheme is read by resolvePalette.
 export function palettePreset(cfg) {
-  const css = BACKGROUNDS[cfg.background]?.css;
+  const css = SCHEMES[cfg.color_scheme]?.css;
   return css ? paletteFromGradient(css) : { ...DEFAULT_PALETTE };
 }
 
@@ -556,25 +571,39 @@ export async function paletteFromImageUrl(url) {
 // to its own screen size (e.g. /local/bg/Greenery.{device}.webp). A plain URL is used as it is.
 const imageUrl = (cfg) => String(cfg.custom_background || "").replace(/\{device\}/g, cfg.device || "echo_show_5");
 
-// The photo a background uses: the custom image URL; "" for a gradient or none.
+// The picture behind the cards; "" for a gradient or none.
 const backgroundImage = (cfg) => (cfg.background === "custom" ? imageUrl(cfg) : "");
 
+const isMediaSource = (id) => id.startsWith("media-source://");
+
+// The colours of the background picture. A media-source:// ID is turned into a signed link by Home Assistant. The link is different each
+// time, so colours are remembered by ID. A picture that can't be read gives the default colours and is tried again next time.
 const paletteCache = new Map();
-export async function resolvePalette(cfg) {
-  if (backgroundImage(cfg)) {
-    const key = backgroundImage(cfg);
-    if (!paletteCache.has(key)) {
-      try { paletteCache.set(key, await paletteFromImageUrl(key)); } catch (e) { paletteCache.set(key, { ...DEFAULT_PALETTE }); }
+async function picturePalette(cfg, hass) {
+  const id = backgroundImage(cfg);
+  if (!paletteCache.has(id)) {
+    try {
+      const url = isMediaSource(id) ? (await hass.callWS({ type: "media_source/resolve_media", media_content_id: id })).url : id;
+      paletteCache.set(id, await paletteFromImageUrl(url));
+    } catch (e) {
+      return { ...DEFAULT_PALETTE };
     }
-    return paletteCache.get(key);
   }
-  return palettePreset(cfg);
+  return paletteCache.get(id);
 }
+
+export async function resolvePalette(cfg, hass) {
+  return cfg.color_scheme === "picture" && backgroundImage(cfg) ? picturePalette(cfg, hass) : palettePreset(cfg);
+}
+
+// With a scheme's colours over a picture, automatic brightness still depends on the picture, so its colours are needed as well.
+const brightnessPalette = async (cfg, hass) =>
+  cfg.color_scheme !== "picture" && backgroundImage(cfg) && !(Number(cfg.background_opacity) > 0) ? picturePalette(cfg, hass) : undefined;
 
 function backgroundFor(cfg) {
   if (backgroundImage(cfg)) {
-    // A light image would wash the page out against the light text, so the lighter the palette, the more it is dimmed.
-    const pal = cfg.palette;
+    // A light image would wash the page out against the light text, so the lighter the picture, the more it is dimmed.
+    const pal = cfg._picture || cfg.palette;
     const m = pal ? (luminance(hexRgb(pal.accent) || [0, 0, 0]) + luminance(hexRgb(pal.accent2) || [0, 0, 0]) + luminance(hexRgb(pal.track) || [0, 0, 0])) / 3 : 0;
     return {
       opacity: Number(cfg.background_opacity) > 0 ? Math.min(100, Number(cfg.background_opacity)) : (m < 0.25 ? 50 : m < 0.4 ? 42 : m < 0.55 ? 36 : 30),
@@ -585,8 +614,7 @@ function backgroundFor(cfg) {
       image: backgroundImage(cfg),
     };
   }
-  const css = BACKGROUNDS[cfg.background]?.css;
-  return css ? css : undefined;
+  return (cfg.background === "scheme" && SCHEMES[cfg.color_scheme]?.css) || undefined;
 }
 
 const scaleN = (n) => Math.round(n * 1000) / 1000;
@@ -1714,7 +1742,7 @@ function stripNavbar(node) {
   return node;
 }
 
-export function generateDashboard(rawConfig, hass, missingOverride, palette) {
+export function generateDashboard(rawConfig, hass, missingOverride, palette, picture) {
   const cfg = normaliseConfig(rawConfig);
   const result = { title: "Shared display", views: [] };
 
@@ -1723,7 +1751,8 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette) {
     return result;
   }
 
-  cfg.palette = applyPaletteOverride(palette || palettePreset(cfg), cfg.palette_override); // colours picked from the background (or chosen by the user), used by every page
+  cfg.palette = applyPaletteOverride(palette || palettePreset(cfg), cfg.palette_override); // the scheme's colours (or the user's own), used by every page
+  cfg._picture = picture; // the picture's own colours, when they are not the scheme's
   // a built-in Kiosk Satellite page without its entity picked: look it up on the Kiosk Satellite device
   if (cfg.kiosk_satellite.enabled && ksRef(cfg.kiosk_satellite)) {
     const found = kioskEntities(hass, ksRef(cfg.kiosk_satellite));
@@ -1787,7 +1816,8 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette) {
 class SharedDisplayStrategy extends HTMLElement {
   static async generate(config, hass) {
     const cfg = normaliseConfig(config);
-    return generateDashboard(config, hass, cfg.configured ? await settleMissing(cfg) : [], cfg.configured ? await resolvePalette(cfg) : undefined);
+    if (!cfg.configured) return generateDashboard(config, hass, []);
+    return generateDashboard(config, hass, await settleMissing(cfg), await resolvePalette(cfg, hass), await brightnessPalette(cfg, hass));
   }
   static async getConfigElement() {
     return document.createElement("shared-display-editor");
@@ -1801,7 +1831,8 @@ customElements.define("ll-strategy-dashboard-shared-display", SharedDisplayStrat
 
 const LABELS = {
   display: "Show as",
-  custom_background: "Image URL (e.g. /local/bg.jpg; use {device} for a copy per screen: /local/bg/name.{device}.webp)",
+  picture: "Picture from Home Assistant's media",
+  custom_background: "Or type a media-source:// ID or an image URL",
   background_opacity: "Image brightness % (0 = automatic; lower is darker)",
   show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
@@ -1836,7 +1867,7 @@ const STEP_INFO = {
   deps: ["Before you start", "These cards need to be installed (via the Marketplace) for the pages you plan to use."],
   device: ["Which device are you using?", "This helps scale everything correctly."],
   satellite: ["Are you using Kiosk Satellite?", "Kiosk Satellite is an Android app for kiosks. If you use it, the Calendar, Cameras and Timer pages can use its built-in views instead of Home Assistant dashboard pages."],
-  background: ["Choose your background", "Pick a built-in gradient or use your own image."],
+  background: ["Colours and background", "Choose a colour scheme, and what goes behind the cards."],
   pages: ["Which pages do you want?", "Turn on the pages you need. You can change this later."],
   home: ["Home page", "Choose the layout of the clock screen."],
   baby: ["Baby monitor page", "Choose the camera to show."],
@@ -2062,7 +2093,7 @@ class SharedDisplayEditor extends HTMLElement {
 
   _validate(id) {
     const c = this._config;
-    if (id === "background" && c.background === "custom" && !c.custom_background) return "Enter an image URL, or choose a gradient.";
+    if (id === "background" && c.background === "custom" && !c.custom_background) return "Choose a picture, or another background.";
     if (id === "pages" && !PAGE_ORDER.some((k) => c.pages[k].enabled)) return "Turn on at least one page.";
     if (id === "satellite" && c.kiosk_satellite.enabled && !ksRef(c.kiosk_satellite)) return "Choose your Kiosk Satellite device.";
     if (id === "cameras" && ksChosen(c, "cameras")) return c.pages.cameras.ks_entity ? "" : "Choose the Kiosk Satellite button that shows your camera view.";
@@ -2260,24 +2291,48 @@ class SharedDisplayEditor extends HTMLElement {
 
   _step_background(body) {
     const c = this._config;
-    const grid = this._el("div", "tiles cols4", undefined, body);
-    for (const [key, b] of Object.entries(BACKGROUNDS)) {
-      this._tile(grid, c.background === key, () => this._change((cfg) => { if (cfg.background !== key) cfg.palette_override = {}; cfg.background = key; }, true), (t) => {
-        const sw = this._el("div", "swatch", key === "none" ? "None" : key === "custom" ? "Image" : "", t);
+    // own colours belong to the colours they replaced, so they are cleared when those change
+    const pick = (key, value) => this._change((cfg) => {
+      if (key === "color_scheme" && cfg[key] !== value) cfg.palette_override = {};
+      cfg[key] = value;
+    }, true);
+    this._el("h3", "", "Colour scheme", body);
+    const schemes = this._el("div", "tiles cols4", undefined, body);
+    for (const [key, b] of Object.entries(SCHEMES)) {
+      this._tile(schemes, c.color_scheme === key, () => pick("color_scheme", key), (t) => {
+        const sw = this._el("div", "swatch", b.css ? "" : "Picture", t);
         if (b.css) sw.style.background = b.css;
         this._el("div", "t", b.label, t);
       });
     }
+    if (c.color_scheme === "picture" && c.background !== "custom") this._el("p", "note", "There is no picture to take colours from, so a neutral brown set is used.", body);
+    const title = this._el("h3", "", "Background", body);
+    title.style.marginTop = "20px";
+    const kinds = this._el("div", "tiles", undefined, body);
+    for (const [key, label] of Object.entries(BACKGROUND_KINDS)) {
+      this._tile(kinds, c.background === key, () => pick("background", key), (t) => this._el("div", "t", label, t));
+    }
     if (c.background === "custom") {
       const wrap = this._el("div", "", undefined, body);
       wrap.style.marginTop = "16px";
+      const setPicture = (cfg, id) => {
+        if (cfg.custom_background === id) return;
+        if (cfg.color_scheme === "picture") cfg.palette_override = {};
+        cfg.custom_background = id;
+      };
+      // no upload in the picker: Home Assistant serves uploaded images without sign-in
+      this._form(wrap, [{ name: "picture", selector: { media: { accept: ["image/*"], image_upload: false, hide_content_type: true } } }],
+        { picture: isMediaSource(c.custom_background) ? { media_content_id: c.custom_background, media_content_type: "image/jpeg" } : undefined },
+        (v) => this._change((cfg) => setPicture(cfg, v.picture?.media_content_id || ""), true));
       this._form(wrap, [{ name: "custom_background", selector: { text: {} } }, { name: "background_opacity", selector: { number: { min: 0, max: 100, step: 5, mode: "slider" } } }], c, (v) =>
         this._change((cfg) => {
-          if (cfg.custom_background !== v.custom_background) { cfg.palette_override = {}; clearTimeout(this._palTimer); this._palTimer = setTimeout(() => this._refreshPalette(), 700); }
-          cfg.custom_background = v.custom_background; cfg.background_opacity = Number(v.background_opacity) || 0;
+          const id = String(v.custom_background || "").trim();
+          if (cfg.custom_background !== id) { clearTimeout(this._palTimer); this._palTimer = setTimeout(() => this._refreshPalette(), 700); }
+          setPicture(cfg, id);
+          cfg.background_opacity = Number(v.background_opacity) || 0;
         })
       );
-      this._el("p", "note", "Upload an image to your Home Assistant config/www folder, then use /local/yourfile.jpg.", wrap);
+      this._el("p", "note", "Pictures from Home Assistant's media can only be opened by someone signed in. Pictures in config/www (/local/...) can be opened by anyone who can reach Home Assistant. In either, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
     }
     this._paletteSection(body);
     this._form(
@@ -2288,14 +2343,14 @@ class SharedDisplayEditor extends HTMLElement {
     ).style.marginTop = "16px";
   }
 
-  // The colours picked from the background (read from the image, or taken from the gradient), each with a colour picker to change it.
+  // The scheme's colours (read from the picture, or taken from the gradient), each with a colour picker to change it.
   _paletteSection(body) {
     const c = this._config;
     this._palBox = null;
-    if (c.background === "none" || (c.background === "custom" && !c.custom_background)) return;
+    if (c.color_scheme === "picture" && !backgroundImage(c)) return;
     const wrap = this._el("div", "palette", undefined, body);
     this._el("div", "t", "Colours", wrap);
-    this._el("p", "note", "Picked automatically from your background and used for the buttons, blocks and text. Change any of them if you prefer.", wrap);
+    this._el("p", "note", "Picked automatically from the colour scheme and used for the buttons, blocks and text. Change any of them if you prefer.", wrap);
     this._palBox = this._el("div", "pal", "Reading colours...", wrap);
     this._refreshPalette();
   }
@@ -2304,7 +2359,7 @@ class SharedDisplayEditor extends HTMLElement {
     const box = this._palBox;
     if (!box || !box.isConnected) return;
     const c = this._config;
-    const auto = await resolvePalette(c);
+    const auto = await resolvePalette(c, this._hass);
     if (!box.isConnected || box !== this._palBox) return;
     box.textContent = "";
     for (const k of PALETTE_KEYS) {
@@ -2728,7 +2783,8 @@ class SharedDisplayEditor extends HTMLElement {
       this._el("span", "", b, r);
     };
     row("Device", DEVICES[c.device].label);
-    row("Background", BACKGROUNDS[c.background].label);
+    row("Colour scheme", SCHEMES[c.color_scheme].label);
+    row("Background", BACKGROUND_KINDS[c.background]);
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
     row("Header", HEADER_INFO[c.header][0]);

@@ -262,5 +262,32 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   iconForms()[1].dispatchEvent(new CustomEvent("value-changed",{detail:{value:{icon:"mdi:bed"}}}));
   iconForms()[0].dispatchEvent(new CustomEvent("value-changed",{detail:{value:{icon:"mdi:sofa"}}}));
   ok("Each screen's icon is saved on that screen", e._config.pages.home.screens[1].icon==="mdi:bed" && e._config.pages.home.screens[0].icon==="mdi:sofa"); }
+// Saving and loading. The page's own load waits for ha-form, which doesn't exist here, so the tests call _loadSaved() themselves.
+{ const realTimeout=window.setTimeout; const btn=(e,t)=>[...e.querySelectorAll("button")].find(b=>b.textContent===t);
+  const mk=async(read)=>{ const e=document.createElement("shared-display-setup-card"), calls=[]; let reload=0;
+    e.hass={states:{},entities:{},callWS:async(m)=>{ calls.push(m); if(m.type==="lovelace/config") return read(calls.filter(c=>c.type==="lovelace/config").length); }};
+    e.setConfig({type:"custom:shared-display-setup-card"}); document.getElementById("host").appendChild(e); await e._loadSaved();
+    // setTimeout is replaced while saving, so the page under test is never reloaded
+    const save=async()=>{ window.setTimeout=()=>{ reload++; return 0; }; try { await e._save(); } finally { window.setTimeout=realTimeout; } };
+    return { e, calls, save, saves:()=>calls.filter(c=>c.type==="lovelace/config/save"), reloads:()=>reload }; };
+  const block={user_settings:[{users:["Example Display User"],kiosk:true}]};
+  const dash=(over={})=>({strategy:{type:"custom:shared-display",configured:true,device:"echo_show_8",background:"ocean"},kiosk_mode:block,...over});
+  { const t=await mk(()=>dash({example_key:{a:[1,2]}})); t.e._change(c=>{c.background="dusk";}); await t.save(); const c=t.saves()[0]?.config||{};
+    ok("Save keeps kiosk_mode and any other top-level key, and replaces only strategy", t.saves().length===1 && Object.keys(c).sort().join()==="example_key,kiosk_mode,strategy" && JSON.stringify(c.kiosk_mode)===JSON.stringify(block) && JSON.stringify(c.example_key)==='{"a":[1,2]}' && c.strategy.type==="custom:shared-display" && c.strategy.configured===true && c.strategy.device==="echo_show_8" && c.strategy.background==="dusk" && t.reloads()===1); }
+  { const t=await mk((n)=>n===1?{strategy:dash().strategy}:dash()); await t.save();
+    ok("A top-level key added while the wizard was open is kept: the config is read again, uncached, before saving", JSON.stringify(t.saves()[0]?.config.kiosk_mode)===JSON.stringify(block) && t.calls.filter(c=>c.type==="lovelace/config")[1].force===true); }
+  { const t=await mk(()=>{ throw {code:"config_not_found",message:"No config found."}; }); await t.save();
+    ok("A dashboard with nothing saved yet opens the wizard and can be saved", !t.e._loadError && t.saves().length===1 && Object.keys(t.saves()[0].config).join()==="strategy"); }
+  { const t=await mk((n)=>{ if(n===1) return dash(); throw {code:"unknown_error",message:"Connection lost"}; }); await t.save();
+    ok("If the config can't be read again, nothing is saved, the page isn't reloaded and the reason is shown", t.saves().length===0 && t.reloads()===0 && t.e._status==="Save failed: Connection lost"); }
+  { const t=await mk((n)=>n===1?dash():null); await t.save(); ok("An empty reply isn't treated as an empty dashboard: nothing is saved", t.saves().length===0 && t.e._status.startsWith("Save failed")); }
+  { const t=await mk((n)=>{ if(n===1) throw {code:"unknown_error",message:"Connection lost"}; return dash(); });
+    ok("If the saved settings can't be read, the wizard says so and offers no steps or save button", t.e.textContent.includes("Couldn't read this dashboard's saved settings") && t.e.textContent.includes("Connection lost") && !!btn(t.e,"Try again") && !btn(t.e,"Next") && !btn(t.e,"Save and reload"));
+    await t.save(); ok("Saving is refused while the settings haven't loaded", t.saves().length===0 && t.reloads()===0);
+    btn(t.e,"Try again").click(); await new Promise(r=>realTimeout(r,50));
+    ok("Try again loads the saved settings", !t.e._loadError && !!btn(t.e,"Next") && t.e._config.device==="echo_show_8" && t.e._config.background==="ocean"); }
+  { const e=document.createElement("shared-display-setup-card"); e.setConfig({type:"custom:shared-display-setup-card"}); document.getElementById("host").appendChild(e); e._helpersReady=true;
+    e.hass={states:{},entities:{},callWS:async()=>dash()}; await new Promise(r=>realTimeout(r,50));
+    ok("Settings still load when Home Assistant arrives after the card is on the page", e._config.device==="echo_show_8" && e._config.background==="ocean"); } }
 document.getElementById("out").textContent=res.join("\n");
 </script>

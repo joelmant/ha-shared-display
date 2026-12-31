@@ -1929,6 +1929,7 @@ class SharedDisplayEditor extends HTMLElement {
     this._hass = hass;
     this.querySelectorAll("ha-form").forEach((f) => (f.hass = hass));
     if (first) this._render();
+    if (first && this._helpersReady) this._loadSaved(); // Home Assistant arrived after the card was put on the page
   }
 
   setConfig(config) {
@@ -1952,6 +1953,11 @@ class SharedDisplayEditor extends HTMLElement {
 
   async connectedCallback() {
     await this._loadHelpers();
+    this._helpersReady = true;
+    await this._loadSaved();
+  }
+
+  async _loadSaved() {
     if (this._standalone && !this._saved && this._hass) await this._fetchSaved();
     this._render();
   }
@@ -1969,14 +1975,29 @@ class SharedDisplayEditor extends HTMLElement {
     }
   }
 
-  async _fetchSaved() {
+  // The whole saved dashboard config: { strategy, ...any other top-level keys, such as kiosk_mode }. Empty when nothing is saved yet.
+  // Any other failure is thrown, so it is never mistaken for an empty dashboard and saved over.
+  async _readDashboard(force) {
+    let cfg;
     try {
-      const cfg = await this._hass.callWS({ type: "lovelace/config", url_path: this._urlPath(), force: false });
-      this._saved = cfg?.strategy ? { ...cfg.strategy } : {};
-      delete this._saved.type;
-      this._config = normaliseConfig(this._saved);
+      cfg = await this._hass.callWS({ type: "lovelace/config", url_path: this._urlPath(), force });
     } catch (e) {
-      this._saved = {};
+      if (e?.code === "config_not_found") return {};
+      throw e;
+    }
+    if (!isObj(cfg)) throw new Error("Home Assistant returned no dashboard configuration");
+    return cfg;
+  }
+
+  async _fetchSaved() {
+    this._loadError = "";
+    try {
+      const saved = { ...(await this._readDashboard(false)).strategy };
+      delete saved.type;
+      this._saved = saved;
+      this._config = normaliseConfig(saved);
+    } catch (e) {
+      this._loadError = String(e?.message || e?.code || e);
     }
   }
 
@@ -2109,6 +2130,15 @@ class SharedDisplayEditor extends HTMLElement {
     this._rendered = true;
     const root = this._el("div", "sd", undefined, this);
     this._el("style", "", EDITOR_CSS, root);
+
+    // the steps would show the defaults, and saving those would overwrite the real settings
+    if (this._loadError) {
+      this._el("h2", "", "Couldn't read this dashboard's saved settings", root);
+      this._el("p", "err", this._loadError, root);
+      this._el("p", "note", "Nothing has been changed.", root);
+      this._button(root, "Try again", () => this._loadSaved(), "btn primary");
+      return;
+    }
 
     // progress
     const prog = this._el("div", "progress", undefined, root);
@@ -2691,11 +2721,14 @@ class SharedDisplayEditor extends HTMLElement {
 
   async _save() {
     try {
+      if (!this._saved) throw new Error("this dashboard's settings haven't loaded yet");
       const strategy = { type: STRATEGY_TYPE, ...this._config, configured: true };
+      // saving replaces the whole dashboard config, so read it again and keep everything outside strategy (such as kiosk_mode)
+      const current = await this._readDashboard(true);
       await this._hass.callWS({
         type: "lovelace/config/save",
         url_path: this._urlPath(),
-        config: { strategy },
+        config: { ...current, strategy },
       });
       this._status = "Saved - reloading...";
       this._render();

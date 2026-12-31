@@ -92,6 +92,7 @@ const DEVICES = {
 const formOf = (device) => FORMS[DEVICES[device]?.form] || FORMS.tablet;
 const isSmall = (device) => formOf(device) === FORMS.small;
 
+const scaleN = (n) => Math.round(n * 1000) / 1000;
 const vh = (n) => Math.round(n * 1000) / 1000 + "vh";
 // The padding of a full page: `edge` from the screen edges and `gap` to the navbar (its bar starts a few px outside the space it keeps
 // free). Pages stop 8px above the bottom of the screen, so the bottom padding is 8px less.
@@ -107,12 +108,14 @@ const SCHEMES = {
   graphite: { label: "Graphite", css: "linear-gradient(135deg, #6c757d 0%, #343a40 55%, #111418 100%)" },
   picture: { label: "From picture", css: "" },
 };
+export const COLOR_MODES = { dark: "Dark", light: "Light", auto: "Same as Home Assistant" };
 const BACKGROUND_KINDS = { scheme: "The scheme's gradient", custom: "Picture", none: "None" };
 
 const DEFAULT_CONFIG = {
   configured: false,
   device: "echo_show_5",
   color_scheme: "earth", // where the colours come from: a built-in scheme, or "picture" (picked from the background picture)
+  color_mode: "dark", // the colour set: "dark" (light text on dark panels), "light" or "auto" (the Home Assistant user's own mode, read when the page loads)
   background: "scheme", // what is behind the cards: "scheme" (its gradient), "custom" (custom_background) or "none"
   custom_background: "", // a media-source:// ID (needs sign-in to open) or an image URL
   background_opacity: 0, // 0 = automatic (dimmed more for light images); otherwise the image opacity in % (lower = darker)
@@ -248,6 +251,7 @@ function migrateBackground(cfg, raw) {
   }
   if (!Object.hasOwn(SCHEMES, cfg.color_scheme)) cfg.color_scheme = "earth";
   if (!Object.hasOwn(BACKGROUND_KINDS, cfg.background)) cfg.background = "scheme";
+  if (!Object.hasOwn(COLOR_MODES, cfg.color_mode)) cfg.color_mode = "dark";
   cfg.custom_background = String(cfg.custom_background || "").trim();
 }
 
@@ -455,7 +459,7 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   {
     card.styles = [
       `:host { --navbar-background-color: ${panelBg(pal)} !important; ${inkVars(pal)} }`,
-      `.navbar { --navbar-primary-color: ${pal.accent}; } /* the selected page uses the background's accent colour */`,
+      `.navbar { --navbar-primary-color: ${pal.mark || pal.accent}; } /* the selected page uses the background's accent colour */`,
       surfaceCss(panelBg(pal), BLOCK_RADIUS, ".navbar-card"), // the same panel and corners as the blocks
       `.popup-item.active .button${OWN} { background: color-mix(in srgb, ${pal.accent} 30%, ${solidBg(pal, pal.track)}) !important; }`,
       `.navbar.desktop { --navbar-route-icon-size: ${nb.icon}px; }`,
@@ -600,24 +604,35 @@ export async function resolvePalette(cfg, hass) {
 const brightnessPalette = async (cfg, hass) =>
   cfg.color_scheme !== "picture" && backgroundImage(cfg) && !(Number(cfg.background_opacity) > 0) ? picturePalette(cfg, hass) : undefined;
 
+// The page colours a picture fades into: Home Assistant's own, one for each mode.
+const PAGE_COLORS = { dark: "#111111", light: "#FAFAFA" };
+
 function backgroundFor(cfg) {
+  const light = !!cfg.palette?.light;
+  // set when the display's mode is not the theme's, so the theme's page colour can't be used behind the text
+  const page = cfg._ownPage ? PAGE_COLORS[light ? "light" : "dark"] : "";
   if (backgroundImage(cfg)) {
-    // A light image would wash the page out against the light text, so the lighter the picture, the more it is dimmed.
+    // A light image would wash the page out against the light text, so the lighter the picture, the more it is dimmed. With dark text it is the darker ones.
     const pal = cfg._picture || cfg.palette;
     const m = pal ? (luminance(hexRgb(pal.accent) || [0, 0, 0]) + luminance(hexRgb(pal.accent2) || [0, 0, 0]) + luminance(hexRgb(pal.track) || [0, 0, 0])) / 3 : 0;
+    const auto = light ? (m > 0.55 ? 50 : m > 0.4 ? 42 : m > 0.25 ? 36 : 30) : (m < 0.25 ? 50 : m < 0.4 ? 42 : m < 0.55 ? 36 : 30);
+    const opacity = Number(cfg.background_opacity) > 0 ? Math.min(100, Number(cfg.background_opacity)) : auto;
+    const veil = page && rgbaOf(page, scaleN(1 - opacity / 100));
     return {
-      opacity: Number(cfg.background_opacity) > 0 ? Math.min(100, Number(cfg.background_opacity)) : (m < 0.25 ? 50 : m < 0.4 ? 42 : m < 0.55 ? 36 : 30),
-      alignment: "center right",
+      opacity: page ? 100 : opacity,
+      // Home Assistant writes the alignment straight into the CSS background, so a layer of the page colour can go in front of the picture.
+      // This isn't documented: check it when Home Assistant is updated.
+      alignment: page ? `linear-gradient(${veil}, ${veil}), center right` : "center right",
       size: "cover",
       repeat: "no-repeat",
       attachment: "fixed",
       image: backgroundImage(cfg),
     };
   }
-  return (cfg.background === "scheme" && SCHEMES[cfg.color_scheme]?.css) || undefined;
+  const css = cfg.background === "scheme" ? SCHEMES[cfg.color_scheme]?.css : "";
+  return (css && light ? lightGradient(css, cfg.palette.text) : css) || page || undefined;
 }
 
-const scaleN = (n) => Math.round(n * 1000) / 1000;
 
 // The clock, with the weather chip under it when there is no weather card. `beside`: next to the cards, centred by the grid.
 function homeClockStack(cfg, hass, { beside = false } = {}) {
@@ -677,9 +692,10 @@ const mixHex = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return x && y 
 // The slider fill of a thermostat follows its mode: orange when heating, blue when cooling, in tones that match the palette.
 // Bubble Card evaluates the ${...} template in its styles each time the state changes.
 const climateFillStyle = (pal) => {
-  const heat = mixHex(pal.accent, "#E8782A", 0.5);
-  const cool = mixHex(pal.accent2, "#3F86C4", 0.5);
-  return `.bubble-range-fill { background-color: \${state === "heat" ? "${heat}" : state === "cool" ? "${cool}" : state === "fan_only" || state === "dry" ? "${pal.accent2}" : "${pal.accent}"} !important; }
+  const fit = (hex) => (pal.light ? solidBg(pal, hex, 3) : hex);
+  const heat = fit(mixHex(pal.accent, "#E8782A", 0.5));
+  const cool = fit(mixHex(pal.accent2, "#3F86C4", 0.5));
+  return `.bubble-range-fill { background-color: \${state === "heat" ? "${heat}" : state === "cool" ? "${cool}" : state === "fan_only" || state === "dry" ? "${pal.accent2}" : "${fit(pal.accent)}"} !important; }
 `;
 };
 // Darkens a colour (towards black) until the palette's text colour reads on it (contrast >= 4.5).
@@ -690,9 +706,38 @@ const darkenFor = (hex, textHex, k0 = 1, min = 4.5) => {
   while (k > 0.2 && contrastRatio(c.map((v) => v * k), t) < min) k -= 0.05;
   return c.map((v) => Math.round(v * k));
 };
-// The panel behind a block: the palette's track colour darkened (at least to 65%, more if the text needs it) and mostly opaque.
-const panelBg = (pal) => `rgba(${darkenFor(pal.track, pal.text, 0.65).join(", ")}, 0.8)`;
-const solidBg = (pal, hex, min = 4.5) => rgbHex(darkenFor(hex, pal.text, 1, min));
+// Lightens a colour (towards white) until dark text reads on it, from a share of white of k0.
+const lightenFor = (hex, textHex, k0 = 0, min = 4.5) => {
+  const c = hexRgb(hex) || [255, 255, 255], t = hexRgb(textHex) || [0, 0, 0];
+  let k = k0;
+  while (k < 1 && contrastRatio(c.map((v) => v + (255 - v) * k), t) < min) k += 0.05;
+  return c.map((v) => Math.round(v + (255 - v) * Math.min(1, k)));
+};
+// The panel behind a block, mostly opaque. Dark: the palette's track colour darkened (at least to 65%, more if the text needs it).
+const panelBg = (pal) => `rgba(${(pal.light ? lightenFor(pal.track, pal.text) : darkenFor(pal.track, pal.text, 0.65)).join(", ")}, 0.8)`;
+const solidBg = (pal, hex, min = 4.5) => rgbHex(pal.light ? lightenFor(hex, pal.text, 0, min) : darkenFor(hex, pal.text, 1, min));
+// A scheme's gradient behind dark text: every colour stop lightened by the same share.
+const lightGradient = (css, textHex) => {
+  const stops = css.match(/#[0-9a-f]{6}/gi);
+  let k = 0.5;
+  while (k < 0.95 && stops.some((h) => contrastRatio(hexRgb(mixHex(h, "#FFFFFF", k)), hexRgb(textHex)) < 4.5)) k += 0.05;
+  return css.replace(/#[0-9a-f]{6}/gi, (h) => mixHex(h, "#FFFFFF", k));
+};
+
+/* ---- Light and dark: two sets of values for the same names (T-7). Everything above and below only uses the names. ---- */
+// The dark set is the palette itself. `mark` is the accent where it is drawn on a panel (the selected navbar icon, lines and progress bars), and
+// `ink2` the text on accent2. In the light set the panels are nearly white, the text is the dark ink, and `mark` is dark enough to see (3:1).
+export function paletteFor(pal, light) {
+  if (!light) return { ...pal, mark: pal.accent, ink2: pal.ink };
+  const track = mixHex(pal.accent, "#FFFFFF", 0.85);
+  const reads = hexRgb(pal.ink) && contrastRatio(hexRgb(pal.ink), hexRgb(track)) >= 4.5;
+  const text = reads ? pal.ink : "#0A0A0A";
+  const under = hexRgb(mixHex(track, pal.accent, 0.3)); // the selected navbar button
+  let mark = hexRgb(pal.accent);
+  for (let k = 1; k > 0 && contrastRatio(mark, under) < 3; k -= 0.05) mark = hexRgb(pal.accent).map((v) => v * k);
+  const accent2 = rgbHex(lightenFor(pal.accent2, text));
+  return { light: true, accent: pal.accent, accent2, track, ink: inkOn(pal), text, mark: rgbHex(mark), ink2: text };
+}
 // The only two corner radii: every card, and round buttons and bars inside a card.
 const BLOCK_RADIUS = "3vh";
 const PILL = "999px";
@@ -751,7 +796,8 @@ const runCss = `.bubble-state { display: \${state === "unavailable" ? "block" : 
 const dimOpacity = (pal, panel, from = 0.75) => {
   const t = hexRgb(pal.text), b = hexRgb(panel);
   if (!t || !b) return 1;
-  for (let o = from; o < 1; o += 0.05) if (contrastRatio(t.map((v, i) => Math.floor(v * o + b[i] * (1 - o))), b) >= 4.5) return scaleN(o);
+  const round = pal.light ? Math.ceil : Math.floor; // towards the panel
+  for (let o = from; o < 1; o += 0.05) if (contrastRatio(t.map((v, i) => round(v * o + b[i] * (1 - o))), b) >= 4.5) return scaleN(o);
   return 1;
 };
 const tileStyles = (pal, f, narrow) => [
@@ -893,6 +939,7 @@ const graphBlockCss = (rows, pal, f, entity) => [
 
 // The graph line: the palette's dark ink colour lightened, a cool tone that stands apart from the warm accents and text.
 const graphLineColor = (pal) => {
+  if (pal.light) return pal.mark;
   const ink = hexRgb(pal.ink) || [1, 35, 39];
   return rgbHex(ink.map((v) => v + (255 - v) * 0.6));
 };
@@ -1542,10 +1589,10 @@ function calendarView(cfg, base) {
     event_gap: "4px",
     // sizes in vh so the list fills the screen the same way on every display
     background_color: "transparent",
-    accent_color: cfg.palette.accent,
-    today_indicator_color: cfg.palette.accent,
-    progress_bar_color: cfg.palette.accent,
-    now_color: cfg.palette.accent,
+    accent_color: cfg.palette.mark,
+    today_indicator_color: cfg.palette.mark,
+    progress_bar_color: cfg.palette.mark,
+    now_color: cfg.palette.mark,
     event_font_size: vh(f.calendar.event),
     time_font_size: vh(f.read),
     time_icon_size: vh(f.read),
@@ -1573,6 +1620,12 @@ function calendarView(cfg, base) {
         // fit wrap into a second column to the right, which is clipped, so only whole days that fit are shown.
         "ha-card div.content-container { display: flex !important; flex-flow: column wrap !important; align-content: flex-start !important; justify-content: center !important; height: 100% !important; overflow: hidden !important; }",
         "ha-card div.content-container table.day-table { width: 100% !important; flex: none !important; }",
+        // a pressed event lights up on its own. The card's own wash would add a second colour
+        "ha-card .event-interactive { position: relative !important; --calendar-card-wash-pressed: transparent !important; }",
+        ...pressedCss("ha-card .event-interactive", cfg.palette.text),
+        // anywhere else on the page is one touch area too
+        `ha-card${OWN} { position: relative !important; }`,
+        ...pressedCss(`ha-card${OWN}`, cfg.palette.text, `ha-card${OWN}:active:not(:has(.event-interactive:active))`),
         "",
       ].join("\n"),
     },
@@ -1591,11 +1644,16 @@ const shoppingCss = (pal, f) => {
     `ha-card .addRow { margin-bottom: ${vh(f.inner)} !important; padding: 0 !important; }`,
     `ha-card ha-input::part(wa-base) { background: ${panel} !important; border: none !important; border-radius: ${BLOCK_RADIUS} !important; min-height: ${vh(Math.max(11, f.touch))} !important; padding: 0 ${vh(f.pad)} !important; }`,
     "ha-card ha-input::part(wa-base)::after { display: none !important; }",
-    `ha-card ha-input::part(wa-base):focus-within { outline: none !important; box-shadow: 0 0 0 0.4vh ${pal.accent} !important; }`,
+    `ha-card ha-input::part(wa-base):focus-within { outline: none !important; box-shadow: 0 0 0 0.4vh ${pal.mark} !important; }`,
     `ha-card ha-input::part(wa-input) { font-size: ${vh(f.name)} !important; color: ${pal.text} !important; }`,
-    `ha-card .addButton { --mdc-icon-button-size: ${vh(f.touch)}; --mdc-icon-size: ${vh(f.icon)}; color: ${pal.accent} !important; }`,
+    `ha-card .addButton { --mdc-icon-button-size: ${vh(f.touch)}; --mdc-icon-size: ${vh(f.icon)}; color: ${pal.mark} !important; position: relative !important; border-radius: ${PILL} !important; }`,
     // ha-list-item-option is the row in current Home Assistant, ha-check-list-item in older versions
     `ha-card :is(ha-list-item-option, ha-check-list-item) { --ha-row-item-min-height: ${vh(Math.max(9, f.touch))}; --ha-row-item-padding-block: 0; --ha-row-item-padding-inline: ${vh(f.pad)}; --ha-row-item-gap: ${vh(f.pad)}; --ha-checkbox-size: ${vh(f.read)}; --ha-checkbox-border-color: ${pal.text}; background: ${panel} !important; border-radius: ${BLOCK_RADIUS} !important; margin: 0 0 ${vh(f.inner)} !important; font-size: ${vh(f.name)} !important; color: ${pal.text} !important; min-height: ${vh(Math.max(9, f.touch))} !important; overflow: hidden !important; }`,
+    ...pressedCss("ha-card .addButton", pal.text),
+    // the row's own ripple is a part inside the row, so the rule in pressedCss doesn't reach it
+    "ha-card :is(ha-list-item-option, ha-check-list-item) { position: relative !important; }",
+    "ha-card ha-list-item-option::part(ripple) { display: none !important; }",
+    ...pressedCss("ha-card :is(ha-list-item-option, ha-check-list-item)", pal.text),
     "ha-card .editRow .summary { display: block !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }",
     `ha-card .editRow .column > :not(.summary) { font-size: ${vh(f.read)} !important; color: ${pal.text} !important; /* due date and notes */ }`,
     `ha-card .editRow .due ha-svg-icon { --mdc-icon-size: ${vh(f.read)} !important; }`,
@@ -1614,7 +1672,7 @@ function shoppingView(cfg, base) {
       style:
         clearCardCss(cfg.palette) +
         fullScreenCss(f, cfg.navbar.hide) +
-        `\nha-card { --primary-color: ${cfg.palette.accent}; --mdc-theme-primary: ${cfg.palette.accent}; }\n` +
+        `\nha-card { --primary-color: ${cfg.palette.mark}; --mdc-theme-primary: ${cfg.palette.mark}; }\n` +
         shoppingCss(cfg.palette, f),
     },
   };
@@ -1638,7 +1696,7 @@ const timerCss = (palette, f, noNavbar) => {
     `${sel} input.text-input { grid-column: 2 !important; grid-row: 1 !important; align-self: end !important; width: 100% !important; box-sizing: border-box !important; ${text(4)} height: ${vh(Math.max(11, f.touch))} !important; background: ${pal.track} !important; color: ${pal.text} !important; border: none !important; }`,
     `${sel} .picker-actions { grid-column: 2 !important; grid-row: 2 !important; align-self: start !important; display: flex !important; gap: ${inner} !important; margin: 0 !important; }`,
     `${sel} .btn { background: ${pal.accent} !important; color: ${pal.ink} !important; border: none !important; }`,
-    `${sel} .btn.btn-ghost { background: ${pal.accent2} !important; }`,
+    `${sel} .btn.btn-ghost { background: ${pal.accent2} !important;${pal.light ? ` color: ${pal.ink2} !important;` : ""} }`,
     `${sel} .picker-actions .btn { flex: 1 !important; ${height(14)} ${text(4.5)} ${r} }`,
     `${sel} .buttons-grid .btn { ${height(11)} ${text(4)} }`,
     `${sel} .display { ${text(13)} }`,
@@ -1657,7 +1715,7 @@ const timerCss = (palette, f, noNavbar) => {
     `ha-card .nt-h .btn { ${text(f.timer)} font-weight: 600 !important; height: auto !important; min-height: ${vh(f.touch)} !important; padding: 0 !important; ${r} justify-content: center !important; }`,
     "ha-card .nt-h .btn.btn-ghost { grid-column: span 2 !important; }",
     `ha-card .nt-h .btn.btn-preset, ha-card .header-actions .btn.btn-preset { background: ${pal.accent} !important; color: ${pal.ink} !important; border: none !important; }`,
-    `ha-card .nt-h .btn.btn-ghost, ha-card .header-actions .btn.btn-ghost { background: ${pal.accent2} !important; color: ${pal.ink} !important; border: none !important; }`,
+    `ha-card .nt-h .btn.btn-ghost, ha-card .header-actions .btn.btn-ghost { background: ${pal.accent2} !important; color: ${pal.ink2 || pal.ink} !important; border: none !important; }`,
     // timers are running: a row of smaller quick-start buttons above the list, without the "Active Timers" heading
     `ha-card .active-head { flex-direction: column !important; align-items: stretch !important; gap: ${inner} !important; height: auto !important; padding: 0 !important; }`,
     "ha-card .active-head h4 { display: none !important; }",
@@ -1671,7 +1729,7 @@ const timerCss = (palette, f, noNavbar) => {
     `ha-card li.item.bar .status { ${text(7)} font-weight: 600 !important; line-height: 1.2 !important; height: auto !important; color: var(--primary-text-color) !important; opacity: 1 !important; }`,
     "ha-card li.item.bar .top { align-items: baseline !important; height: auto !important; }",
     `ha-card li.item.bar .track { height: 2.4vh !important; ${pill} margin-top: ${inner} !important; background: ${pal.track} !important; }`,
-    `ha-card li.item.bar .fill { height: 100% !important; ${pill} background: ${pal.accent} !important; }`,
+    `ha-card li.item.bar .fill { height: 100% !important; ${pill} background: ${pal.mark || pal.accent} !important; }`,
     `ha-card li.item.bar .actions { gap: ${inner} !important; }`,
     `ha-card li.item.bar .action-btn { width: ${vh(Math.max(11, f.touch))} !important; height: ${vh(Math.max(11, f.touch))} !important; }`,
     "ha-card li.item.bar .action-btn ha-icon { --mdc-icon-size: 7vh; width: 7vh; height: 7vh; }",
@@ -1680,7 +1738,7 @@ const timerCss = (palette, f, noNavbar) => {
     "ha-card li.item.bar .info { height: auto !important; display: flex !important; flex-direction: column !important; gap: 0.5vh !important; flex: 1 !important; }",
     `ha-card li.item.bar .status.up { ${text(5)} font-weight: 600 !important; opacity: 1 !important; }`,
     `ha-card li.item.bar .chips { display: flex !important; gap: ${inner} !important; }`,
-    `ha-card li.item.bar .chip { ${text(4.2)} min-height: ${vh(Math.max(11, f.touch))} !important; padding: 0 ${gap} !important; ${pill} background: rgba(0, 0, 0, 0.3) !important; }`,
+    `ha-card li.item.bar .chip { ${text(4.2)} min-height: ${vh(Math.max(11, f.touch))} !important; padding: 0 ${gap} !important; ${pill} background: ${pal.light ? pal.track : "rgba(0, 0, 0, 0.3)"} !important; }`,
     "ha-card .btn { position: relative !important; overflow: hidden !important; }",
     ...pressedCss("ha-card .btn", pal.ink),
     ...picker("ha-card .card.expanded .picker"),
@@ -1752,6 +1810,10 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
   }
 
   cfg.palette = applyPaletteOverride(palette || palettePreset(cfg), cfg.palette_override); // the scheme's colours (or the user's own), used by every page
+  const themeDark = hass?.themes?.darkMode;
+  const light = cfg.color_mode === "light" || (cfg.color_mode === "auto" && themeDark === false);
+  cfg.palette = paletteFor(cfg.palette, light);
+  cfg._ownPage = typeof themeDark === "boolean" && themeDark === light;
   cfg._picture = picture; // the picture's own colours, when they are not the scheme's
   // a built-in Kiosk Satellite page without its entity picked: look it up on the Kiosk Satellite device
   if (cfg.kiosk_satellite.enabled && ksRef(cfg.kiosk_satellite)) {
@@ -2306,6 +2368,13 @@ class SharedDisplayEditor extends HTMLElement {
       });
     }
     if (c.color_scheme === "picture" && c.background !== "custom") this._el("p", "note", "There is no picture to take colours from, so a neutral brown set is used.", body);
+    const modeTitle = this._el("h3", "", "Light or dark", body);
+    modeTitle.style.marginTop = "20px";
+    const modes = this._el("div", "tiles", undefined, body);
+    for (const [key, label] of Object.entries(COLOR_MODES)) {
+      this._tile(modes, c.color_mode === key, () => pick("color_mode", key), (t) => this._el("div", "t", label, t));
+    }
+    if (c.color_mode === "auto") this._el("p", "note", "Follows the light or dark mode of whoever is signed in. If that changes while the page is open, reload the page.", body);
     const title = this._el("h3", "", "Background", body);
     title.style.marginTop = "20px";
     const kinds = this._el("div", "tiles", undefined, body);
@@ -2350,7 +2419,7 @@ class SharedDisplayEditor extends HTMLElement {
     if (c.color_scheme === "picture" && !backgroundImage(c)) return;
     const wrap = this._el("div", "palette", undefined, body);
     this._el("div", "t", "Colours", wrap);
-    this._el("p", "note", "Picked automatically from the colour scheme and used for the buttons, blocks and text. Change any of them if you prefer.", wrap);
+    this._el("p", "note", "Picked automatically from the colour scheme and used for the buttons, blocks and text. Change any of them if you prefer." + (c.color_mode === "dark" ? "" : " In light mode the blocks are a pale main colour, and their text is the button text colour."), wrap);
     this._palBox = this._el("div", "pal", "Reading colours...", wrap);
     this._refreshPalette();
   }
@@ -2784,6 +2853,7 @@ class SharedDisplayEditor extends HTMLElement {
     };
     row("Device", DEVICES[c.device].label);
     row("Colour scheme", SCHEMES[c.color_scheme].label);
+    row("Light or dark", COLOR_MODES[c.color_mode]);
     row("Background", BACKGROUND_KINDS[c.background]);
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));

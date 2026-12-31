@@ -21,8 +21,9 @@ qa(".tile")[1].click(); ok("baby enabled", el._config.pages.baby.enabled);
 next(); ok("home config step", q("h2").textContent==="Home page");
 next(); ok("baby step", q("h2").textContent==="Baby monitor page");
 next(); ok("validation blocks empty camera", q(".err") && q("h2").textContent==="Baby monitor page");
-el._config.pages.baby.camera="camera.x"; next(); ok("Visual settings is the last step before the review", q("h2").textContent==="Visual settings");
-next(); ok("review", q("h2").textContent==="All set" && qa(".sum").length===8);
+el._config.pages.baby.camera="camera.x"; next(); ok("Displays comes after the pages", q("h2").textContent==="Displays");
+next(); ok("Visual settings is the last step before the review", q("h2").textContent==="Visual settings");
+next(); ok("review", q("h2").textContent==="All set" && qa(".sum").length===9);
 ok("save button", qa("button.btn.primary")[0].textContent==="Save and reload");
 qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you start");
 { const el2=document.createElement("shared-display-setup-card"); el2.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(el2);
@@ -54,6 +55,18 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("The Navigation step has the navbar picture choice and, while the navbar is shown, the light shortcut", e.querySelector("h2").textContent==="Navigation" && fields().includes("light_entity") && e.querySelectorAll("img.shot").length===2);
   e._config.navbar.hide=true; e._render();
   ok("With the navbar hidden the light shortcut is dropped and a note explains swipe navigation", !fields().includes("light_entity") && e.textContent.includes("hass-swipe-navigation") && e.textContent.includes("Kiosk Satellite shortcuts live in the navbar")); }
+{ const list=[{id:"id-1",name:"Example One",is_active:true},{id:"id-2",name:"Supervisor",is_active:true,system_generated:true},{id:"id-3",name:"Old",is_active:false}];
+  const mk=async(answer)=>{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async(m)=>m.type==="config/auth/list"?answer():{}}; document.getElementById("host").appendChild(e);
+    e.setConfig({type:"custom:shared-display-setup-card"}); await new Promise(r=>setTimeout(r,50)); e._step=e._steps().indexOf("displays"); e._render(); await new Promise(r=>setTimeout(r,50)); return e; };
+  const btn=(e,t)=>[...e.querySelectorAll("button")].find(b=>b.textContent===t), form=(e,n)=>[...e.querySelectorAll("ha-form")].find(f=>f.schema.some(x=>x.name===n)), send=(e,n,value)=>form(e,n).dispatchEvent(new CustomEvent("value-changed",{detail:{value}}));
+  const e=await mk(()=>list); ok("Displays step: none to start with, and nothing to fix", e.querySelector("h2").textContent==="Displays" && !e.querySelector("ha-form") && !e._validate("displays"));
+  btn(e,"Add a display").click(); ok("A display needs a user", !!e._validate("displays"));
+  ok("The list has the people and displays that can sign in", JSON.stringify(form(e,"user").schema[0].selector.select.options)==='[{"value":"id-1","label":"Example One"}]');
+  send(e,"user",{user:"id-1",start_page:"home"}); ok("A display is saved by the user's id, with the name as a label", JSON.stringify(e._config.displays)==='[{"user":"id-1","name":"Example One","device":"","custom_background":"","start_page":"home"}]' && !e._validate("displays"));
+  send(e,"picture",{picture:{media_content_id:"media-source://media_source/local/a.jpg"}}); ok("A display can have its own picture, and the dashboard's stays", e._config.displays[0].custom_background.endsWith("a.jpg") && e._config.custom_background==="");
+  btn(e,"Add a display").click(); e._config.displays[1].user="id-1"; ok("The same user twice is refused", e._validate("displays").includes("once"));
+  [...e.querySelectorAll("button")].filter(b=>b.textContent==="Remove")[1].click(); ok("A display can be removed", e._config.displays.length===1 && !e._validate("displays"));
+  const n=await mk(()=>{throw {code:"unauthorized"};}); ok("Without the list (not an administrator) a name can be typed", n.textContent.includes("only shown to administrators")); }
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:shared-display-setup-card"}); e._step=e._steps().indexOf("background"); e._render(); await new Promise(r=>setTimeout(r,100));
   const inputs=[...e.querySelectorAll(".palrow input[type=color]")];

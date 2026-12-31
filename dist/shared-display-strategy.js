@@ -124,6 +124,7 @@ const DEFAULT_CONFIG = {
   time_format: "auto", // the clock: "auto" (follows the Home Assistant user's profile), "12" or "24"
   page_order: [], // the order of the pages in the navbar, the wizard and when swiping; pages missing from it follow in the default order
   dashboard_path: "",
+  displays: [], // settings of single displays, by who is signed in: { user (id or display name), name, device, custom_background, start_page (view path) }; an empty one uses the dashboard's
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
   header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
   header_users: "", // with header "hidden": display names of the users who still see it, comma separated
@@ -289,6 +290,7 @@ export function normaliseConfig(raw) {
   if (!TIME_FORMATS.some(([v]) => v === String(cfg.time_format))) cfg.time_format = "auto";
   cfg.time_format = String(cfg.time_format);
   migrateHeader(cfg, raw);
+  cfg.displays = (Array.isArray(cfg.displays) ? cfg.displays : []).filter(isObj);
   // the home screens: older configs have one (layout + quick_buttons). Each layout appears once; layout and quick_buttons mirror the first screen.
   const h = cfg.pages.home;
   const seen = new Set();
@@ -301,6 +303,20 @@ export function normaliseConfig(raw) {
   h.layout = screens[0].layout;
   h.quick_buttons = screens[0].quick_buttons;
   return cfg;
+}
+
+// The settings for the display that is asking: the entry of the signed-in user (by id, else by display name) laid over the dashboard's own.
+// A user without an entry gets the dashboard's settings.
+export function forDisplay(cfg, hass) {
+  const user = hass?.user;
+  const by = (key) => user?.[key] && cfg.displays.find((d) => String(d.user || "").trim() === user[key]);
+  const own = by("id") || by("name");
+  if (!own) return cfg;
+  const out = { ...cfg, _startPage: String(own.start_page || "") };
+  if (Object.hasOwn(DEVICES, own.device)) out.device = own.device;
+  const picture = String(own.custom_background || "").trim();
+  if (picture) Object.assign(out, { background: "custom", custom_background: picture });
+  return out;
 }
 
 /* ---- Kiosk Satellite: its built-in Calendar, Cameras and Timers views ---- */
@@ -1497,15 +1513,15 @@ const weatherCss = (f, pal = DEFAULT_PALETTE, { entity = "", room = 0, noNavbar 
   "ha-card div.icon-image { display: none !important; }",
   "ha-card div.info { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; overflow: visible !important; width: 100% !important; box-sizing: border-box !important; padding: 0 !important; }",
   `ha-card div.info div.state { font-size: ${vh(f.weather.condition)} !important; line-height: 1.25 !important; }`,
-  `ha-card div.info div.name { display: block !important; font-size: ${vh(f.name)} !important; opacity: 0.8; }`,
+  `ha-card div.info div.name { display: block !important; font-size: ${vh(f.name)} !important; opacity: ${pal.light ? 1 : 0.8}; }`,
   "ha-card div.temp-attribute { text-align: left !important; padding: 0 !important; /* the high / low line starts under the first digit */ }",
   `ha-card div.temp-attribute .temp { font-size: ${vh(f.weather.temp)} !important; line-height: 1 !important; padding-bottom: 0 !important; margin-right: 0 !important; }`,
   `ha-card div.temp-attribute .temp span { font-size: ${vh(Math.max(6, f.read))} !important; vertical-align: top !important; line-height: 1.6 !important; ${unitCss(f.weather.temp)} }`,
-  `ha-card div.temp-attribute .attribute { font-size: ${vh(f.name)} !important; color: ${pal.text} !important; opacity: 0.75; }`,
+  `ha-card div.temp-attribute .attribute { font-size: ${vh(f.name)} !important; color: ${pal.text} !important; opacity: ${pal.light ? 1 : 0.75}; }`,
   "ha-card div.forecast { justify-content: space-between !important; padding: 0 !important; align-items: flex-end !important; }",
   "ha-card div.forecast-item { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: flex-end !important; gap: 0.5vh !important; width: auto !important; }",
   `ha-card div.forecast-item div.temp { order: 1; font-size: ${vh(f.weather.high)} !important; line-height: 1.1 !important; }`,
-  `ha-card div.forecast-item div.templow { order: 2; font-size: ${vh(f.weather.low)} !important; opacity: 0.75; line-height: 1.1 !important; color: ${pal.text} !important; }`,
+  `ha-card div.forecast-item div.templow { order: 2; font-size: ${vh(f.weather.low)} !important; opacity: ${pal.light ? 1 : 0.75}; line-height: 1.1 !important; color: ${pal.text} !important; }`,
   "ha-card div.forecast-item div.forecast-image-icon { order: 3; }",
   `ha-card div.forecast-item div.forecast-image-icon svg { width: ${vh(f.weather.icon)} !important; height: ${vh(f.weather.icon)} !important; }`,
   `ha-card div.forecast-item div.forecast-item-label { order: 4; font-size: ${vh(f.name)} !important; line-height: 1.1 !important; }`,
@@ -1860,6 +1876,10 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
     return pageOrder(cfg).findIndex((k) => PAGE_META[k].path === (extra ? PAGE_META.home.path : v.path)) + (extra ? parseInt(extra[1], 10) / 100 : 0);
   };
   result.views.sort((a, b) => viewRank(a) - viewRank(b));
+  // Home Assistant opens the first view when the address names no page. The pages before the start page move to the end, so swiping goes
+  // through them in the same order.
+  const start = result.views.findIndex((v) => v.path === cfg._startPage);
+  if (start > 0) result.views.push(...result.views.splice(0, start));
   result.views.push(setupView());
 
   const noNavbar = !!cfg.navbar.hide;
@@ -1880,9 +1900,9 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
 
 class SharedDisplayStrategy extends HTMLElement {
   static async generate(config, hass) {
-    const cfg = normaliseConfig(config);
-    if (!cfg.configured) return generateDashboard(config, hass, []);
-    return generateDashboard(config, hass, await settleMissing(cfg), await resolvePalette(cfg, hass), await brightnessPalette(cfg, hass));
+    const cfg = forDisplay(normaliseConfig(config), hass);
+    if (!cfg.configured) return generateDashboard(cfg, hass, []);
+    return generateDashboard(cfg, hass, await settleMissing(cfg), await resolvePalette(cfg, hass), await brightnessPalette(cfg, hass));
   }
   static async getConfigElement() {
     return document.createElement("shared-display-editor");
@@ -1897,8 +1917,11 @@ customElements.define("ll-strategy-dashboard-shared-display", SharedDisplayStrat
 const LABELS = {
   display: "Show as",
   picture: "Picture from Home Assistant's media",
+  user: "Signed-in user",
+  device: "Screen (blank: the dashboard's)",
+  start_page: "Start page (blank: the first page)",
   custom_background: "Or type a media-source:// ID or an image URL",
-  background_opacity: "Image brightness % (0 = automatic; lower is darker)",
+  background_opacity: "Image brightness % (0 = automatic; lower fades the picture more)",
   show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
   header_users: "Users who still see the header (display names, comma separated)",
@@ -1943,6 +1966,7 @@ const STEP_INFO = {
   timer: ["Timer page", "Voice timers and quick-start buttons."],
   shopping: ["Shopping list page", "Choose the list to show."],
   navbar: ["Navigation", "Choose how people move between pages."],
+  displays: ["Displays", "Several displays can share this dashboard. Give one its own settings here, by the user it signs in as."],
   kiosk: ["Visual settings", "Choose what happens to the Home Assistant header."],
   review: ["All set", "Review your choices and finish."],
 };
@@ -2151,6 +2175,7 @@ class SharedDisplayEditor extends HTMLElement {
       "background",
       "pages",
       ...pageOrder(this._config).filter((k) => p[k].enabled),
+      "displays",
       "kiosk",
       "review",
     ];
@@ -2159,6 +2184,11 @@ class SharedDisplayEditor extends HTMLElement {
   _validate(id) {
     const c = this._config;
     if (id === "background" && c.background === "custom" && !c.custom_background) return "Choose a picture, or another background.";
+    if (id === "displays") {
+      const users = c.displays.map((d) => String(d.user || "").trim());
+      if (users.includes("")) return "Choose a user for each display, or remove it.";
+      if (new Set(users).size < users.length) return "Each user can only be listed once.";
+    }
     if (id === "pages" && !PAGE_ORDER.some((k) => c.pages[k].enabled)) return "Turn on at least one page.";
     if (id === "satellite" && c.kiosk_satellite.enabled && !ksRef(c.kiosk_satellite)) return "Choose your Kiosk Satellite device.";
     if (id === "cameras" && ksChosen(c, "cameras")) return c.pages.cameras.ks_entity ? "" : "Choose the Kiosk Satellite button that shows your camera view.";
@@ -2392,10 +2422,7 @@ class SharedDisplayEditor extends HTMLElement {
         if (cfg.color_scheme === "picture") cfg.palette_override = {};
         cfg.custom_background = id;
       };
-      // no upload in the picker: Home Assistant serves uploaded images without sign-in
-      this._form(wrap, [{ name: "picture", selector: { media: { accept: ["image/*"], image_upload: false, hide_content_type: true } } }],
-        { picture: isMediaSource(c.custom_background) ? { media_content_id: c.custom_background, media_content_type: "image/jpeg" } : undefined },
-        (v) => this._change((cfg) => setPicture(cfg, v.picture?.media_content_id || ""), true));
+      this._picturePicker(wrap, c.custom_background, (id) => this._change((cfg) => setPicture(cfg, id), true));
       this._form(wrap, [{ name: "custom_background", selector: { text: {} } }, { name: "background_opacity", selector: { number: { min: 0, max: 100, step: 5, mode: "slider" } } }], c, (v) =>
         this._change((cfg) => {
           const id = String(v.custom_background || "").trim();
@@ -2404,7 +2431,7 @@ class SharedDisplayEditor extends HTMLElement {
           cfg.background_opacity = Number(v.background_opacity) || 0;
         })
       );
-      this._el("p", "note", "Pictures from Home Assistant's media can only be opened by someone signed in. Pictures in config/www (/local/...) can be opened by anyone who can reach Home Assistant. In either, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
+      this._el("p", "note", "Pictures under My media can only be opened by someone signed in. Pictures under Image upload, or in config/www (/local/...), can be opened by anyone who can reach Home Assistant and has the address. In a My media or /local/ address, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
     }
     this._paletteSection(body);
     this._form(
@@ -2413,6 +2440,50 @@ class SharedDisplayEditor extends HTMLElement {
       c,
       (v) => this._change((cfg) => (cfg.show_labels = v.show_labels))
     ).style.marginTop = "16px";
+  }
+
+  // Home Assistant's media picker. No upload in it: Home Assistant serves uploaded images without sign-in.
+  _picturePicker(parent, id, onPick) {
+    this._form(parent, [{ name: "picture", selector: { media: { accept: ["image/*"], image_upload: false, hide_content_type: true } } }],
+      { picture: isMediaSource(String(id || "")) ? { media_content_id: id, media_content_type: "image/jpeg" } : undefined },
+      (v) => onPick(v.picture?.media_content_id || ""));
+  }
+
+  // The people and displays that can sign in. Home Assistant only gives this list to an administrator, and only they can save.
+  async _loadUsers() {
+    let users;
+    try { users = await this._hass.callWS({ type: "config/auth/list" }); } catch (e) { /* not an administrator */ }
+    this._users = Array.isArray(users) ? users.filter((u) => u.is_active && !u.system_generated).map((u) => ({ value: u.id, label: u.name || u.username || u.id })) : [];
+    if (this._steps()[this._step] === "displays") this._render();
+  }
+
+  _step_displays(body) {
+    const c = this._config;
+    if (!this._users && !this._usersAsked && this._hass) { this._usersAsked = true; this._loadUsers(); }
+    const users = this._users || [];
+    const select = (name, options, more = {}) => ({ name, selector: { select: { mode: "dropdown", options, ...more } } });
+    const pages = pageOrder(c).filter((k) => k !== "climate" && c.pages[k].enabled && !ksChosen(c, k)).flatMap((k) =>
+      k === "home" ? c.pages.home.screens.map((_, i) => ({ value: i ? `home-${i + 1}` : "home", label: i ? `Home ${i + 1}` : "Home" })) : [{ value: PAGE_META[k].path, label: PAGE_INFO[k].title }]);
+    c.displays.forEach((d, i) => {
+      const box = this._el("div", "cardbox", undefined, body);
+      const known = users.some((u) => u.value === d.user) || !d.user ? users : [...users, { value: d.user, label: d.name || d.user }];
+      this._form(box, [
+        { ...select("user", known, { custom_value: true }), required: true },
+        select("device", Object.entries(DEVICES).map(([value, x]) => ({ value, label: x.label }))),
+        select("start_page", pages),
+      ], { user: d.user || undefined, device: d.device || undefined, start_page: d.start_page || undefined }, (v) =>
+        this._change(() => {
+          const user = String(v.user || "").trim();
+          if (user !== d.user) d.name = users.find((u) => u.value === user)?.label || "";
+          Object.assign(d, { user, device: v.device || "", start_page: v.start_page || "" });
+        }));
+      this._picturePicker(box, d.custom_background, (id) => this._change(() => (d.custom_background = id), true));
+      this._form(box, [{ name: "custom_background", selector: { text: {} } }], { custom_background: d.custom_background || "" }, (v) => this._change(() => (d.custom_background = String(v.custom_background || "").trim())));
+      this._button(box, "Remove", () => this._change((cfg) => cfg.displays.splice(i, 1), true), "btn small");
+    });
+    this._button(body, "Add a display", () => this._change((cfg) => cfg.displays.push({ user: "", name: "", device: "", custom_background: "", start_page: "" }), true), "btn small");
+    if (this._users && !users.length) this._el("p", "note", "The list of users is only shown to administrators. You can type a user's display name instead.", body);
+    this._el("p", "note", "Anything left blank uses the dashboard's own setting, and so does everyone not listed. The start page is used when the display opens the dashboard's address without a page name, such as /dashboard-example. An address that ends in a page name always opens that page.", body);
   }
 
   // The scheme's colours (read from the picture, or taken from the gradient), each with a colour picker to change it.
@@ -2860,6 +2931,7 @@ class SharedDisplayEditor extends HTMLElement {
     row("Background", BACKGROUND_KINDS[c.background]);
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
+    row("Displays with their own settings", c.displays.length ? c.displays.map((d) => d.name || d.user).filter(Boolean).join(", ") : "None");
     row("Header", HEADER_INFO[c.header][0]);
     row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
     // steps left incomplete (possible now that steps can be visited in any order), each one a button that goes to it

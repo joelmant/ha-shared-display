@@ -14,7 +14,7 @@ next(); ok("device step", q("h2").textContent.startsWith("Which device"));
 qa(".tile")[1].click(); ok("Show 8 selected", el._config.device==="echo_show_8");
 next(); ok("Kiosk Satellite question comes after the device", q("h2").textContent==="Are you using Kiosk Satellite?" && qa(".tile").length===2 && !q("ha-form"));
 next(); ok("Navigation step comes next, with a picture of the Home page with and without the navbar", q("h2").textContent==="Navigation" && qa(".tile").length===2 && qa("img.shot").length===2 && qa("img.shot").every(x=>x.src.startsWith("data:image/jpeg")));
-next(); ok("background step: 7 colour schemes and 3 backgrounds (no bundled photos)", qa(".tile").length===10 && !qa(".tile").some(t=>t.textContent.includes("Rocket ship")));
+next(); ok("background step: 7 colour schemes, 3 modes and 3 backgrounds (no bundled photos)", qa(".tile").length===13 && !qa(".tile").some(t=>t.textContent.includes("Rocket ship")));
 qa(".tile")[1].click(); ok("ocean", el._config.color_scheme==="ocean" && el._config.background==="scheme");
 next(); ok("pages step", qa(".tile").length===8);
 qa(".tile")[1].click(); ok("baby enabled", el._config.pages.baby.enabled);
@@ -22,7 +22,7 @@ next(); ok("home config step", q("h2").textContent==="Home page");
 next(); ok("baby step", q("h2").textContent==="Baby monitor page");
 next(); ok("validation blocks empty camera", q(".err") && q("h2").textContent==="Baby monitor page");
 el._config.pages.baby.camera="camera.x"; next(); ok("Visual settings is the last step before the review", q("h2").textContent==="Visual settings");
-next(); ok("review", q("h2").textContent==="All set" && qa(".sum").length===7);
+next(); ok("review", q("h2").textContent==="All set" && qa(".sum").length===8);
 ok("save button", qa("button.btn.primary")[0].textContent==="Save and reload");
 qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you start");
 { const el2=document.createElement("shared-display-setup-card"); el2.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(el2);
@@ -77,6 +77,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   tile("From picture").click(); ok("Choosing another scheme clears them, and keeps the picture", e._config.color_scheme==="picture" && !Object.keys(e._config.palette_override).length && e._config.custom_background.endsWith("a.jpg"));
   e._change(c=>{c.palette_override={accent:"#FF0000"};},true); send("custom_background",{custom_background:" /local/b.jpg ",background_opacity:40});
   ok("With From picture, a new picture clears them; a typed URL is trimmed", e._config.custom_background==="/local/b.jpg" && e._config.background_opacity===40 && !Object.keys(e._config.palette_override).length);
+  tile("Light").click(); ok("Choosing light or dark keeps the scheme and the picture", e._config.color_mode==="light" && e._config.color_scheme==="picture" && e._config.custom_background==="/local/b.jpg" && e.textContent.includes("In light mode the blocks"));
   tile("None").click(); ok("From picture without a picture says so, and offers no colours to change", e.textContent.includes("no picture to take colours from") && !e.querySelector(".palette")); }
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:shared-display-setup-card"}); e._config.device="echo_show_8"; e._config.pages.home.layout="controls3"; e._config.pages.home.quick_buttons=[{entity:"sensor.temp"},{entity:"input_number.level"},{entity:"light.a"},{entity:""}];

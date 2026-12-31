@@ -2,7 +2,7 @@
 
 What a shared display built with this strategy should look like and how it should behave. A shared display is a wall tablet, a small Raspberry Pi screen or a smart display that several people use, often from across the room.
 
-- Describes **v0.4.0** ("Now") and what later releases must reach ("Standard").
+- Describes **v0.5.0** ("Now") and what later releases must reach ("Standard").
 - Rules have IDs (`T-1`, `L-3`). Quote the ID in commits and reviews.
 - `vh` is 1% of the screen height. Pixels are CSS pixels.
 - Example sizes in pixels are for the reference sizes in L-1: `tablet` 1340 × 800, `small` 788 × 394.
@@ -12,7 +12,7 @@ What a shared display built with this strategy should look like and how it shoul
 
 | Mark | Meaning |
 |---|---|
-| No mark | Read from the v0.4.0 strategy code |
+| No mark | Read from the v0.5.0 strategy code |
 | **[Card]** | What a third-party card does by itself. Checked in Bubble Card 3.4.3 and Navbar Card 1.8.0. Can change when the card is updated |
 | **[Trial]** | Seen on one 1340 × 800 tablet with a glass-style theme, December 2026. **Not in the strategy code, and not proof of how it behaves elsewhere.** Check again before relying on it |
 
@@ -22,7 +22,7 @@ Numbers in the "Standard" column and in the rules are design targets. The `table
 
 ### Where values come from now
 
-| Kind | Now (v0.4.0) | Source in `dist/shared-display-strategy.js` |
+| Kind | Now (v0.5.0) | Source in `dist/shared-display-strategy.js` |
 |---|---|---|
 | Colours | Five, picked from the background image or gradient. The user can change each one in the wizard | `resolvePalette()`, `paletteFromClusters()`, `applyPaletteOverride()` |
 | Panel colours | Worked out from those five and darkened until text is readable | `panelBg()`, `solidBg()`, `darkenFor()` |
@@ -92,7 +92,7 @@ All components follow these rules:
 
 ### Clock header
 
-| | Now (v0.4.0) | Standard |
+| | Now (v0.5.0) | Standard |
 |---|---|---|
 | Card | Advanced Digital Clock | Same |
 | Size | Beside blocks: time 19vh, date 5vh (`small`: 26vh and 9vh, with a short date). Clock only: time 29vh, date 7vh (`small`: 32vh and 9vh) | Time at least `glance`, date at least `read` |
@@ -103,7 +103,7 @@ All components follow these rules:
 
 ### Room and control tile
 
-| | Now (v0.4.0) | Standard |
+| | Now (v0.5.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `button` type | Same |
 | Size | One quadrant (4 rows, 42.5vh with the navbar), or half a quadrant | Same grid |
@@ -117,7 +117,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Sensor tile
 
-| | Now (v0.4.0) | Standard |
+| | Now (v0.5.0) | Standard |
 |---|---|---|
 | Card | Mini Graph Card for a graph, Bubble Card for a value | Same |
 | Size | Graph: a full quadrant. Value: full or half | Same |
@@ -128,7 +128,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Media tile (Music Assistant and other players)
 
-| | Now (v0.4.0) | Standard |
+| | Now (v0.5.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `media-player` type | Same, or Home Assistant's own media control card |
 | Size | Full quadrant, or half with play/pause only | Same |
@@ -142,7 +142,7 @@ Cards that load code, fonts or CSS from outside the Home Assistant server are no
 
 ### Navbar
 
-| | Now (v0.4.0) | Standard |
+| | Now (v0.5.0) | Standard |
 |---|---|---|
 | Card | Navbar Card, floating, right side | Same |
 | Size | `tablet`: 68px buttons, 36px icons, up to 7 buttons. `small`: 56px buttons, 28px icons, up to 5. 8px gap | `tablet`: 68px buttons, up to 7. `small`: 56px buttons, up to 5. Extra pages go into "More" |
@@ -227,6 +227,16 @@ Tile text once looked squashed and the clock's digits narrow in screenshots take
         kiosk: true
   ```
 
+  **Now:** as above. The wizard's header setting has three values:
+
+  | Value | What the strategy generates | Header |
+  |---|---|---|
+  | `managed` (default) | Nothing | The dashboard's own block decides. Without one, it is shown |
+  | `hidden` | A `kiosk_mode` block | Hidden at every width, except for the users in `header_users` |
+  | `shown` | A `kiosk_mode` block | Always shown |
+
+  A generated block replaces the dashboard's own while it is chosen, so shared displays use `managed`.
+
 - **D-6 Private pictures.** Files under `/local/` can be opened without signing in. Backgrounds that shouldn't be public use a media-source reference once the strategy supports it.
 
 ## 6. Bubble Card modules
@@ -253,12 +263,10 @@ The strategy itself needs no modules.
 
 ## 8. Gap list
 
-Where v0.4.0 doesn't meet the standard. Numbers are never reused.
+Where v0.5.0 doesn't meet the standard. Numbers are never reused.
 
-| # | Gap in v0.4.0 | Rules | Release |
+| # | Gap in v0.5.0 | Rules | Release |
 |---|---|---|---|
-| 10 | The header option only works up to 1000px wide, and overrides other Kiosk Mode settings **[Trial]** | D-5 | J-1 + F-5 |
-| 11 | Saving the wizard writes only the `strategy:` part, so the Kiosk Mode block is lost | D-5 | J-1 + F-5 |
 | 12 | Choosing a custom background replaces the colour scheme | T-2 | J-2 |
 | 13 | Backgrounds must be a fixed URL. No media-source support | D-6 | J-2 |
 | 14 | Background can't differ between displays on one dashboard | D-1, D-2, D-3 | J-2 |
@@ -272,10 +280,17 @@ Where v0.4.0 doesn't meet the standard. Numbers are never reused.
 | 23 | No light and dark colour sets | T-7 | J-2 |
 | 24 | Form factor and start page can't be set per user | D-1 | J-2 |
 | 26 | The navbar light button shows its state by colour alone, in a fixed yellow | C-1, T-2 | J-4/J-5 |
-| 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | J-4/J-5 (proposed) |
-| 29 | Tapping an unavailable tile still does its normal action. The tap can't depend on the state | C-1 | Not planned yet |
-| 30 | Shopping rows and Calendar have no pressed look of their own | C-1 | Not planned yet |
-| 31 | Cameras, Baby monitor, the Climate pop-up and the running timer view still have some sizes of their own | T-1 | Not planned yet; the timer in F-3 |
+| 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | J-4/J-5 |
+| 29 | Tapping an unavailable tile still does its normal action. The tap can't depend on the state | C-1 | J-4/J-5 |
+| 30 | Shopping rows and Calendar have no pressed look of their own | C-1 | J-2 |
+| 31 | Cameras, Baby monitor, the Climate pop-up and the running timer view still have some sizes of their own | T-1 | Running timer: F-3. Climate pop-up: J-4/J-5. Cameras and Baby monitor: not planned |
+
+### Closed in v0.5.0 (J-1/F-5)
+
+| # | Gap in v0.4.0 | How it was closed |
+|---|---|---|
+| 10 | The header option only worked up to 1000px wide, and overrode other Kiosk Mode settings. With Kiosk Mode 16.1.0 it didn't work at any width | A header setting with three values. The default leaves Kiosk Mode alone. See D-5 |
+| 11 | Saving the wizard wrote only the `strategy:` part, so the Kiosk Mode block was lost | Saving replaces only `strategy:` and keeps every other top-level setting |
 
 ### Closed in v0.4.0 (F-1/F-2)
 

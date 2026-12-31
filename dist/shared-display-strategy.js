@@ -2431,7 +2431,7 @@ class SharedDisplayEditor extends HTMLElement {
           cfg.background_opacity = Number(v.background_opacity) || 0;
         })
       );
-      this._el("p", "note", "Pictures from Home Assistant's media can only be opened by someone signed in. Pictures in config/www (/local/...) can be opened by anyone who can reach Home Assistant. In either, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
+      this._el("p", "note", "Pictures under My media can only be opened by someone signed in. Pictures under Image upload, or in config/www (/local/...), can be opened by anyone who can reach Home Assistant and has the address. In a My media or /local/ address, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
     }
     this._paletteSection(body);
     this._form(

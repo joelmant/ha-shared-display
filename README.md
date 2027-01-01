@@ -9,7 +9,7 @@ Turn on the ones you want:
 - **Home:** large clock and date, alone or with 2, 3 or 4 cards. Cards control devices or show sensor values and graphs. You can have several home screens, each with its own cards.
 - **Weather:** current conditions and a daily forecast.
 - **Calendar:** this week's events as a list.
-- **Timer:** quick-start buttons, custom timers and a list of running timers.
+- **Timer:** quick-start buttons, custom times and a countdown you can read from across the room. With timer helpers, up to 3 timers run at once, or 2 on small screens, and every display shows the same ones.
 - **Shopping list:** a to-do list sized for touch.
 - **Climate:** a thermostat pop-up opened from the navbar.
 - **Lights:** up to 6 lights, or 4 on small screens, opened from the navbar's light button.
@@ -34,6 +34,36 @@ pages:
 ```
 
 You can use `state`, `numeric_state`, `user`, `screen`, `time`, `and`, `or` and `not`. A condition only hides the button: the page still opens from its address, so don't use it to keep a page private.
+
+## Timers
+
+**With timer helpers (recommended).** Home Assistant runs the timers, so they keep going when a page is reloaded or closed.
+
+1. In Home Assistant, create up to 3 **Timer** helpers, and turn on **Restore** for each so they survive a restart.
+2. Add them on the wizard's **Timer** step.
+
+A quick-start button starts the first free timer. When all of them are in use, the quick-start buttons disappear until one is free.
+
+**The end sound comes from Home Assistant, not from the page.** Make an automation for it, with your own entities:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: timer.example_timer_1
+actions:
+  - action: media_player.play_media
+    target:
+      entity_id: media_player.example_display
+    data:
+      media_content_id: media-source://media_source/local/example_sound.mp3
+      media_content_type: music
+```
+
+If a timer ends while Home Assistant is restarting, this automation doesn't run. After a power cut, a timer started in the last 15 minutes can be lost.
+
+**Without helpers,** the page uses the Simple Timer Card. Timers then live in that one browser. Voice timers only show this way, not on a page with helpers.
 
 ## Device profiles
 
@@ -72,7 +102,7 @@ Install these from the Marketplace. You only need the ones for the pages you tur
 | Home with cards | [Bubble Card](https://github.com/Clooos/Bubble-Card), [Mini Graph Card](https://github.com/kalkih/mini-graph-card) |
 | Climate, Lights | [Bubble Card](https://github.com/Clooos/Bubble-Card) |
 | Calendar | [Calendar Card Pro](https://github.com/alexpfau/calendar-card-pro) |
-| Timer | [Simple Timer Card](https://github.com/eyalgal/simple-timer-card) |
+| Timer without timer helpers | [Simple Timer Card](https://github.com/eyalgal/simple-timer-card) |
 | Cameras, Baby monitor | [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) |
 
 Use Advanced Digital Clock, not the original Digital Clock card. They share a name, but the original ignores the size and styling settings.

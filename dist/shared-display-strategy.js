@@ -2557,6 +2557,7 @@ const musicCardCss = (pal, f, noNavbar) => {
     ".item .lines { flex: 1; min-width: 0; flex-direction: column; }",
     `.item .name, .item .sub { display: block; ${line} }`,
     ".item .sub { font-weight: 400; }",
+    ".item .name:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }",
     // one that can't be tapped is dimmed, but not the words that say why
     ":is(.item, .pick):disabled span { opacity: 1; }",
     ":is(.item, .pick):disabled :is(.name, .cover, ha-icon) { opacity: 0.6; }",
@@ -2669,10 +2670,10 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._side.hidden = this._right.hidden = !tab || tab === "now";
 
     const kind = this._until ? "starting" : real;
-    // an idle player still reports its last track, which is not what is playing
-    const current = ["playing", "paused", "starting"].includes(real) || (this._until && a.media_title);
+    // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
+    const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
     this._part("now", this._now, {
-      kind, online, failed: this._failed, empty: this._empty(this._entity), whole: this._wholeGroup(),
+      kind, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number",
@@ -2717,7 +2718,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
-    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off";
+    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty;
     const controls = this._el("div", "controls", "", info);
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {

@@ -801,7 +801,23 @@ const pressedCss = (sel, color, active = `${sel}:active`) => [
   "ha-ripple { display: none !important; }",
 ];
 // Unavailable: only the icon is faded (Bubble Card fades the whole card), so the name and "Unavailable" stay readable.
-const unavailableCss = `ha-card.is-unavailable${OWN} { opacity: 1 !important; }\n.is-unavailable .bubble-icon { opacity: 0.4 !important; }`;
+const unavailableCss = `ha-card.is-unavailable${OWN} { opacity: 1 !important; }\n.is-unavailable .bubble-icon { opacity: 0.4 !important; }\n` +
+  // the cover (see unavailableCover) lies over the whole tile and takes no space; it only takes touches itself, so without it the tile works as usual
+  `.bubble-sub-button-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; align-self: stretch !important; margin: 0 !important; z-index: 3; pointer-events: none !important; }\n` +
+  `.bubble-sub-button-container .bubble-sub-button-group { position: static !important; }\n` +
+  `.bubble-sub-button.unavailable-cover { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; min-width: 0 !important; padding: 0 !important; opacity: 0 !important; pointer-events: auto !important; }`;
+// While a tile's entity is unavailable, an invisible sub-button covers the tile: tap does nothing, hold opens the details. Bubble Card
+// remembers a tile's own actions after the first press, so they can't follow the state themselves.
+const unavailableCover = (entity) => ({
+  name: "Unavailable",
+  css_class: "unavailable-cover",
+  sub_button_type: "default", // or Bubble Card makes a select entity's sub-button a dropdown
+  show_icon: false,
+  show_background: false,
+  visibility: [{ condition: "state", entity, state: "unavailable" }],
+  tap_action: { action: "none" },
+  hold_action: { action: "more-info" },
+});
 // On: the accent panel with ink text. Bubble Card evaluates the template each time the state changes (no double quotes inside the CSS).
 const onCss = (pal) => {
   const ink = inkOn(pal);
@@ -872,9 +888,10 @@ function isDimmable(entity, hass) {
 //   on/off light, switch, input_boolean, automation ...                      -> toggle tile
 //   media player                                                             -> play / pause and power buttons
 //   climate (thermostat, electric blanket)                                   -> temperature slider, tap = on/off, icon = details
-//   scene, script, button                                                    -> tile that runs it
+//   scene, script, button                                                    -> tile that runs it, tap anywhere
 //   anything else (sensor, lock, vacuum, weather ...)                        -> status tile, tap shows details
-// Hold always opens the entity's details. Unknown entities fall back to a plain toggle/details tile.
+// Hold always opens the entity's details. While the entity is unavailable a tap does nothing (see unavailableCover).
+// Unknown entities fall back to a plain toggle/details tile.
 // A weather card for Home: condition at the top left, the icon on the left opposite the temperature on the right,
 // a thin line, then today's weekday on the left and the high and low on the right. It is Home Assistant's weather card
 // restyled (its daily forecast supplies the bottom row), as tall as `rows` Bubble rows, on a solid palette colour (the soft grey accent2).
@@ -945,8 +962,9 @@ const graphBlockCss = (rows, pal, f, entity) => [
   "ha-card .state { align-items: baseline !important; }",
   "ha-card .state__uom { align-self: baseline !important; vertical-align: baseline !important; margin-left: 0.5vh !important; }",
   "ha-card .graph { padding: 0 !important; }",
-  // unavailable: a faded icon and the word, and no line of old values (card-mod evaluates the template)
+  // unavailable: a faded icon and the word, no line of old values, and no touches (card-mod evaluates the template)
   `{% if is_state('${entity}', 'unavailable') %}`,
+  "ha-card { pointer-events: none !important; }",
   "ha-card .icon { opacity: 0.4 !important; }",
   "ha-card .graph { visibility: hidden !important; }",
   "ha-card .state__uom { display: none !important; }",
@@ -1033,13 +1051,14 @@ function mediaBlock(b, rows, pal, f, wide) {
     state_content: "state",
     grid_options: { columns: 12 },
     hold_action: { action: "more-info" },
+    sub_button: { main: [unavailableCover(e)] },
     styles: mediaStyles(pal, f, wide),
   };
   if (b.name) card.name = b.name;
   if (b.icon) card.icon = b.icon;
   if (wide) {
     // while nothing is playing there is a chevron that opens the player's details
-    card.sub_button = { bottom: [{ name: "Controls", justify_content: "flex-end", group: [{ visibility: [{ entity: e, condition: "state", state: ["off", "unavailable", "unknown", "idle", "standby"] }], name: "More info", icon: "mdi:chevron-right", show_background: false, state_background: false, fill_width: false }] }] };
+    card.sub_button.bottom = [{ name: "Controls", justify_content: "flex-end", group: [{ visibility: [{ entity: e, condition: "state", state: ["off", "unknown", "idle", "standby"] }], name: "More info", icon: "mdi:chevron-right", show_background: false, state_background: false, fill_width: false }] }];
     WIDE_BLOCKS.add(card);
   }
   return card;
@@ -1084,7 +1103,7 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   const attrs = hass?.states?.[e]?.attributes || {};
   const feat = Number(attrs.supported_features) || 0;
   const more = { action: "more-info" };
-  const tile = { type: "custom:bubble-card", entity: e, card_layout: "large", rows, hold_action: more, styles: tileStyles(pal, f, narrow) };
+  const tile = { type: "custom:bubble-card", entity: e, card_layout: "large", rows, hold_action: more, sub_button: { main: [unavailableCover(e)] }, styles: tileStyles(pal, f, narrow) };
   if (b.name) tile.name = b.name;
   if (b.icon) tile.icon = b.icon;
   // every tile says its state in words; without a slider to show it, "on" also fills the panel
@@ -1092,7 +1111,8 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   const toggle = { action: "toggle" };
   const run = (service) => ({ action: "perform-action", perform_action: service, target: { entity_id: e } });
 
-  const runs = { styles: tile.styles + runCss };
+  // a tap anywhere on the tile runs it, not only on the icon
+  const runTile = (service) => button("state", run(service), { button_action: { tap_action: run(service), hold_action: more }, styles: tile.styles + runCss });
 
   if (domain === "weather") return weatherBlock(e, rows, pal, f);
   if (displayOf(b, device, layout) === "graph") return graphBlock(e, b.name, rows, pal, b.icon, device);
@@ -1106,10 +1126,10 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   // thermostat (electric blanket, heater ...): drag to set the temperature, tap the card to switch it on and off, tap the icon
   // (or hold) for the full dialog
   if (domain === "climate") return button("slider", more, { button_action: { tap_action: toggle }, styles: tile.styles + climateFillStyle(pal), show_attribute: true, attribute: "temperature" });
-  if (domain === "scene") return button("state", run("scene.turn_on"), runs);
-  if (domain === "script") return button("state", run("script.turn_on"), runs);
-  if (domain === "button") return button("state", run("button.press"), runs);
-  if (domain === "input_button") return button("state", run("input_button.press"), runs);
+  if (domain === "scene") return runTile("scene.turn_on");
+  if (domain === "script") return runTile("script.turn_on");
+  if (domain === "button") return runTile("button.press");
+  if (domain === "input_button") return runTile("input_button.press");
   if (TOGGLE_DOMAINS.includes(domain)) return button("switch", toggle);
   // a sensor shown as its current value: the value large on the tile
   if (domain === "sensor") return button("state", more, { styles: tile.styles + valueTileCss(f, narrow) });

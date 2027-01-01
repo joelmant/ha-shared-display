@@ -324,5 +324,19 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   { const e=document.createElement("shared-display-setup-card"); e.setConfig({type:"custom:shared-display-setup-card"}); document.getElementById("host").appendChild(e); e._helpersReady=true;
     e.hass={states:{},entities:{},callWS:async()=>dash()}; await new Promise(r=>realTimeout(r,50));
     ok("Settings still load when Home Assistant arrives after the card is on the page", e._config.device==="echo_show_8" && e._config.color_scheme==="ocean"); } }
+{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
+  e.setConfig({type:"custom:shared-display-setup-card"}); e._config.device="tablet"; e._config.navbar.light_entity="light.a"; const at=(s)=>{ e._step=e._steps().indexOf(s); e._render(); }; at("navbar");
+  const form=(n,i=0)=>[...e.querySelectorAll("ha-form")].filter(f=>f.schema.some(x=>x.name===n))[i], send=(f,value)=>f.dispatchEvent(new CustomEvent("value-changed",{detail:{value}})), btn=(t)=>[...e.querySelectorAll("button")].find(b=>b.textContent===t);
+  ok("The light button switches one light unless a page is chosen", form("light_action").data.light_action==="toggle" && !!form("light_entity") && !btn("Add light"));
+  send(form("light_action"),{...form("light_action").data,light_action:"page"});
+  ok("Choosing the Lights page starts its list with the light the button switched", e._config.navbar.light_action==="page" && !form("light_entity") && e._config.pages.lights.entities.map(x=>x.entity).join()==="light.a" && !e._validate("navbar"));
+  btn("Add light").click(); send(form("entity",1),{entity:"light.b",name:"Example",icon:""});
+  ok("A light can be added with a name", e._config.pages.lights.entities[1].entity==="light.b" && e._config.pages.lights.entities[1].name==="Example");
+  for(let i=0;i<4;i++) btn("Add light").click(); ok("After six lights no more can be added", e._config.pages.lights.entities.length===6 && !btn("Add light"));
+  at("review"); ok("The review says how many lights the page has", [...e.querySelectorAll(".sum")].some(r=>r.textContent==="NavbarLights page (2)"));
+  e._config.displays.push({user:"u1",name:"",device:"",custom_background:"",start_page:""}); at("displays"); ok("Lights can be a start page", form("start_page").schema.find(x=>x.name==="start_page").selector.select.options.some(o=>o.value==="lights"));
+  e._config.pages.lights.entities=[]; ok("The Lights page needs at least one light", !!e._validate("navbar")); e._config.navbar.hide=true; ok("With the navbar hidden there is nothing to fix", !e._validate("navbar"));
+  e._config.navbar.hide=false; at("navbar"); send(form("light_action"),{light_action:"toggle"}); ok("Going back to one light keeps that light", form("light_entity").data.light_entity==="light.a" && !e._validate("navbar"));
+  at("deps"); ok("The first step names the Lights page", e.textContent.includes("Lights page")); }
 document.getElementById("out").textContent=res.join("\n");
 </script>

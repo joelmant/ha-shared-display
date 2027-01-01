@@ -124,7 +124,6 @@ const DEFAULT_CONFIG = {
   custom_background: "", // a media-source:// ID (needs sign-in to open) or an image URL
   background_opacity: 0, // 0 = automatic (dimmed more for light images); otherwise the image opacity in % (lower = darker)
   palette_override: {}, // colours the user changed from the automatically picked palette: { accent, accent2, track, ink, text } (#RRGGBB)
-  show_labels: true,
   time_format: "auto", // the clock: "auto" (follows the Home Assistant user's profile), "12" or "24"
   page_order: [], // the order of the pages in the navbar, the wizard and when swiping; pages missing from it follow in the default order
   dashboard_path: "",
@@ -133,7 +132,7 @@ const DEFAULT_CONFIG = {
   header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
   header_users: "", // with header "hidden": display names of the users who still see it, comma separated
   // `visibility` (each page, home screen and shortcut) and navbar.light_visibility: a list of Home Assistant conditions for showing the button, see conditionsMet
-  navbar: { light_entity: "", light_action: "toggle", hide: false, shortcuts: [] }, // light_action: the light button switches light_entity ("toggle") or opens the Lights page ("page"); hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
+  navbar: { light_entity: "", light_action: "toggle", hide: false, shortcuts: [] }, // light_action: the light button switches light_entity ("toggle") or opens the Lights page ("page"); hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
     baby: { enabled: false, camera: "" },
@@ -544,7 +543,6 @@ export function layoutNavbarRoutes(pages, lightRoute, max = MAX_NAVBAR_BUTTONS, 
     const more = pages.slice(slots - 1);
     routes.push({
       icon: "mdi:dots-horizontal",
-      label: pages[0].label ? "More" : "",
       popup: more,
       tap_action: { action: "open-popup" },
       // nothing to open while every page in it is hidden
@@ -574,7 +572,6 @@ function lightButton(cfg, base, pal) {
   const idle = lights.length ? "var(--light-off-color, var(--primary-text-color))" : "var(--primary-text-color)";
   return {
     icon: template("mdi:lightbulb", "mdi:lightbulb-outline", "mdi:lightbulb-alert-outline"),
-    label: "",
     ...(lights.length
       ? { url: `/${base}/${LIGHTS_PATH}` }
       : { url: "", tap_action: { action: "toggle", entity: light }, hold_action: { action: "more-info", entity: light } }),
@@ -593,22 +590,22 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
     if (!cfg.pages[key].enabled) continue;
     if (KS_PAGES.includes(key) && ksChosen(cfg, key)) {
       // Kiosk Satellite's own view: the button runs an action instead of going to a page of this dashboard
-      if (ksActive(cfg, key)) add(pages, { icon: meta.icon, label: cfg.show_labels ? meta.label : "", url: "", tap_action: ksAction(cfg, key) }, visible.pages[key]);
+      if (ksActive(cfg, key)) add(pages, { icon: meta.icon, url: "", tap_action: ksAction(cfg, key) }, visible.pages[key]);
       continue;
     }
-    const route = { icon: key === "home" && cfg.pages.home.screens?.[0]?.icon ? cfg.pages.home.screens[0].icon : meta.icon, label: cfg.show_labels ? meta.label : "", url: `/${base}/${meta.path}` };
+    const route = { icon: key === "home" && cfg.pages.home.screens?.[0]?.icon ? cfg.pages.home.screens[0].icon : meta.icon, url: `/${base}/${meta.path}` };
     // Climate is a pop-up on the current page, not a page of its own
     if (key === "climate") { route.url = CLIMATE_HASH; add(tail, route, visible.pages[key]); continue; }
     add(pages, route, key === "home" ? visible.screens[0] : visible.pages[key]);
     // more home screens each get a button after Home
-    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) add(pages, { icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", label: cfg.show_labels ? `Home ${i + 1}` : "", url: `/${base}/home-${i + 1}` }, visible.screens[i]);
+    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) add(pages, { icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", url: `/${base}/home-${i + 1}` }, visible.screens[i]);
   }
   // Kiosk Satellite shortcuts follow the pages (and move into the "More" pop-up with them when the bar is full)
-  for (const sc of cfg._navShortcuts || []) add(pages, { icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action }, sc.show);
+  for (const sc of cfg._navShortcuts || []) add(pages, { icon: sc.icon, url: "", tap_action: sc.tap_action }, sc.show);
   const pal = cfg.palette || DEFAULT_PALETTE;
   const lightRoute = lightButton(cfg, base, pal);
   const routes = withHidden(layoutNavbarRoutes(pages, lightRoute, formOf(cfg.device).maxButtons, tail));
-  if (!routes.length) routes.push({ icon: "mdi:home", label: "", url: `/${base}/${PAGE_META.home.path}`, hidden: true }); // Navbar Card needs a button, also when this user sees none
+  if (!routes.length) routes.push({ icon: "mdi:home", url: `/${base}/${PAGE_META.home.path}`, hidden: true }); // Navbar Card needs a button, also when this user sees none
   const card = {
     type: "custom:navbar-card",
     routes,
@@ -2126,7 +2123,7 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
         .map((sc) => {
           const tap_action = ksShortcutAction(cfg, hass, { shortcut: sc.view, shortcut_view: sc.shortcut_view });
           if (!tap_action) return null;
-          return { tap_action, show: settleVisibility(sc.visibility, hass, `"${sc.name || KS_SHORTCUTS[sc.view] || sc.view}" shortcut`), icon: sc.icon || KS_ICONS[sc.view] || "mdi:gesture-tap", label: sc.name || (sc.view === "cameras" && ksCameraName(hass, sc.shortcut_view)) || KS_SHORTCUTS[sc.view] || "" };
+          return { tap_action, show: settleVisibility(sc.visibility, hass, `"${sc.name || KS_SHORTCUTS[sc.view] || sc.view}" shortcut`), icon: sc.icon || KS_ICONS[sc.view] || "mdi:gesture-tap" };
         })
         .filter(Boolean)
     : [];
@@ -2203,7 +2200,6 @@ const LABELS = {
   start_page: "Start page (blank: the first page)",
   custom_background: "Or type a media-source:// ID or an image URL",
   background_opacity: "Image brightness % (0 = automatic; lower fades the picture more)",
-  show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
   header_users: "Users who still see the header (display names, comma separated)",
   light_action: "Light button",
@@ -2727,12 +2723,6 @@ class SharedDisplayEditor extends HTMLElement {
       this._el("p", "note", "Pictures under My media can only be opened by someone signed in. Pictures under Image upload, or in config/www (/local/...), can be opened by anyone who can reach Home Assistant and has the address. In a My media or /local/ address, {device} becomes the screen profile's name, for a copy per screen size.", wrap);
     }
     this._paletteSection(body);
-    this._form(
-      this._el("div", "", undefined, body),
-      [{ name: "show_labels", selector: { boolean: {} } }],
-      c,
-      (v) => this._change((cfg) => (cfg.show_labels = v.show_labels))
-    ).style.marginTop = "16px";
   }
 
   // Home Assistant's media picker. No upload in it: Home Assistant serves uploaded images without sign-in.
@@ -3259,7 +3249,6 @@ class SharedDisplayEditor extends HTMLElement {
           ...(sc.view === "cameras"
             ? [{ name: "shortcut_view", label: "Camera view to open", selector: camViews(sc.shortcut_view).length ? { select: { mode: "dropdown", options: camViews(sc.shortcut_view).map((id) => ({ value: id, label: camName(id) })) } } : { entity: { domain: "button" } } }]
             : []),
-          { name: "name", label: "Label (leave blank to use the name of the view)", selector: { text: {} } },
           { name: "icon", selector: { icon: {} } },
         ],
         sc,
@@ -3272,7 +3261,7 @@ class SharedDisplayEditor extends HTMLElement {
       this._visibility(row, "navbar", `shortcut-${i}`);
       this._button(row, "Remove", () => this._change(() => { list.splice(i, 1); this._visMode = {}; }, true), "btn small"); // the others move up
     });
-    this._button(body, "Add shortcut", () => this._change(() => list.push({ view: "calendar", name: "", icon: "" }), true), "btn small");
+    this._button(body, "Add shortcut", () => this._change(() => list.push({ view: "calendar", icon: "" }), true), "btn small");
   }
 
   _step_kiosk(body) {

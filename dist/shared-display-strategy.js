@@ -132,6 +132,7 @@ const DEFAULT_CONFIG = {
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
   header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
   header_users: "", // with header "hidden": display names of the users who still see it, comma separated
+  // `visibility` (each page, home screen and shortcut) and navbar.light_visibility: a list of Home Assistant conditions for showing the button, see conditionsMet
   navbar: { light_entity: "", light_action: "toggle", hide: false, shortcuts: [] }, // light_action: the light button switches light_entity ("toggle") or opens the Lights page ("page"); hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
@@ -306,6 +307,8 @@ export function normaliseConfig(raw) {
     .map((s) => ({ ...s, layout: HOME_LAYOUTS.includes(s.layout) ? s.layout : "clock", quick_buttons: Array.isArray(s.quick_buttons) ? s.quick_buttons : [] }))
     .filter((s) => !seen.has(s.layout) && seen.add(s.layout));
   if (!screens.length) screens = [{ layout: "clock", quick_buttons: [] }];
+  if (h.visibility !== undefined && screens[0].visibility === undefined) screens[0].visibility = h.visibility; // written on the page itself, as for the other pages
+  delete h.visibility;
   h.screens = screens;
   h.layout = screens[0].layout;
   h.quick_buttons = screens[0].quick_buttons;
@@ -421,6 +424,110 @@ function dashboardBase(cfg) {
 /* Shared navbar                                                        */
 /* ------------------------------------------------------------------ */
 
+/* ---- When a navbar button shows: `visibility`, a list of Home Assistant's own conditions that must all be true ---- */
+
+// Home Assistant's rules (frontend 20261125.7): a missing entity or attribute is "unknown", `not` is true unless all its conditions are met,
+// and a value may name an entity to compare with. This function is also written into the navbar's templates, so it can only use its arguments.
+export function conditionsMet(conditions, hass) {
+  const list = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
+  const read = (c, id) => {
+    const s = hass.states?.[id];
+    return s && (c.attribute ? s.attributes?.[c.attribute] : s.state);
+  };
+  const other = (v) => (typeof v === "string" && hass.states?.[v] ? hass.states[v].state : v);
+  const clock = (c) => {
+    const timeZone = hass.locale?.time_zone === "server" ? hass.config?.time_zone : undefined;
+    const now = {};
+    for (const p of new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date())) now[p.type] = p.value;
+    const seconds = (time) => String(time).split(":").reduce((sum, x, i) => sum + Number(x) * [3600, 60, 1][i], 0);
+    const days = list(c.weekdays);
+    if (days.length && !days.includes(now.weekday.toLowerCase())) return false;
+    const at = seconds(`${now.hour}:${now.minute}:${now.second}`);
+    const after = c.after ? at >= seconds(c.after) : true, before = c.before ? at <= seconds(c.before) : true;
+    return c.after && c.before && seconds(c.before) < seconds(c.after) ? after || before : after && before; // the first: past midnight
+  };
+  const met = (c) => {
+    const type = c.condition || "state", ids = list(c.entity_id || c.entity);
+    if (type === "and") return all(c.conditions);
+    if (type === "or") return list(c.conditions).filter(on).some(met);
+    if (type === "not") return !all(c.conditions);
+    if (type === "user") return list(c.users).includes(hass.user?.id);
+    if (type === "screen") return !!c.media_query && matchMedia(c.media_query).matches;
+    if (type === "time") return clock(c);
+    if (type === "numeric_state") {
+      const above = parseFloat(other(c.above)), below = parseFloat(other(c.below));
+      return ids.length > 0 && ids.every((id) => {
+        const v = read(c, id), n = v === null || String(v).trim() === "" ? NaN : Number(v);
+        return !isNaN(n) && !(n <= above) && !(n >= below);
+      });
+    }
+    const wanted = list(c.state ?? c.state_not).flatMap((v) => [String(v), String(other(v))]);
+    return ids.length > 0 && wanted.length > 0 && ids.every((id) => wanted.includes(String(read(c, id) ?? "unknown")) === ((c.state ?? null) !== null));
+  };
+  const on = (c) => c.enabled !== false;
+  const all = (v) => list(v).filter(on).every(met);
+  return all(conditions);
+}
+
+const asList = (v) => (v === undefined || v === null || v === "" ? [] : Array.isArray(v) ? v : [v]);
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+// What is wrong with a list of conditions, in words for the wizard and the console, or "".
+export function conditionProblem(conditions) {
+  const given = (v) => v !== undefined && v !== null && v !== "";
+  const time = (v) => !given(v) || /^([01]?\d|2[0-3])(:[0-5]?\d){1,2}$/.test(String(v));
+  for (const c of asList(conditions)) {
+    if (!isObj(c)) return "Each condition needs a type, such as condition: state.";
+    if (c.enabled === false) continue;
+    const type = c.condition || "state";
+    const extra = ["for", "match", "value_template"].find((k) => given(c[k]));
+    if (extra) return `"${extra}" can't be used in a navbar condition.`;
+    if (["and", "or", "not"].includes(type)) {
+      if (!asList(c.conditions).length) return `The "${type}" condition needs a list of conditions.`;
+      const inner = conditionProblem(c.conditions);
+      if (inner) return inner;
+    } else if (type === "state" || type === "numeric_state") {
+      if (!asList(c.entity_id || c.entity).length) return "Choose an entity for the condition.";
+      if (type === "state" && !asList(c.state ?? c.state_not).length) return "Choose a state for the condition.";
+      if (type === "numeric_state" && !given(c.above) && !given(c.below)) return 'The "numeric_state" condition needs above or below.';
+    } else if (type === "user") {
+      if (!asList(c.users).length) return "Choose at least one user.";
+    } else if (type === "screen") {
+      if (!given(c.media_query)) return 'The "screen" condition needs a media_query.';
+    } else if (type === "time") {
+      if (!given(c.after) && !given(c.before) && !asList(c.weekdays).length) return 'The "time" condition needs after, before or weekdays.';
+      if (!time(c.after) || !time(c.before)) return 'Times in a condition are written in quotes, as "07:30".';
+      if (!asList(c.weekdays).every((d) => WEEKDAYS.includes(d))) return "Weekdays are written as mon, tue, wed, thu, fri, sat or sun.";
+    } else return `The "${type}" condition can't be used for a navbar button.`;
+  }
+  return "";
+}
+
+// When a button shows, as far as it is known while the page loads: true (always), false (never for this user) or the conditions that are left.
+// Who is signed in doesn't change, so a button hidden from a user takes no place in the navbar. Conditions we can't check leave it shown.
+function settleVisibility(conditions, hass, what) {
+  const problem = conditionProblem(conditions);
+  if (problem) {
+    console.warn(`shared-display: the visibility of the ${what} button is ignored, so it always shows. ${problem}`);
+    return true;
+  }
+  const aboutUser = (c) => c.condition === "user" || (["and", "or", "not"].includes(c.condition) && asList(c.conditions).every(aboutUser));
+  const list = asList(conditions).filter((c) => c.enabled !== false);
+  const settled = hass?.user ? list.filter(aboutUser) : [];
+  if (!conditionsMet(settled, hass || {})) return false;
+  const left = list.filter((c) => !settled.includes(c));
+  return left.length ? left : true;
+}
+
+// Navbar Card's `hidden` template. It hides a button whose template fails, so an error has to leave the button shown. The conditions go in as JSON.
+const hiddenTemplate = (conditions) => `[[[\n  try {\n    const met = ${conditionsMet.toString()};\n    return !met(${JSON.stringify(conditions)}, hass);\n  } catch (e) { return false; }\n]]]`;
+// The routes as Navbar Card wants them: our `show` (see settleVisibility) becomes `hidden`.
+const withHidden = (routes) => routes.map(({ show, ...route }) => ({
+  ...route,
+  ...(route.popup ? { popup: withHidden(route.popup) } : {}),
+  ...(Array.isArray(show) ? { hidden: hiddenTemplate(show) } : {}),
+}));
+
 const MAX_NAVBAR_BUTTONS = 5; // default limit for the side menu
 
 // Lays out navbar routes: pages first, light toggle always top level. If everything
@@ -434,11 +541,14 @@ export function layoutNavbarRoutes(pages, lightRoute, max = MAX_NAVBAR_BUTTONS, 
     routes = [...pages];
   } else {
     routes = pages.slice(0, slots - 1);
+    const more = pages.slice(slots - 1);
     routes.push({
       icon: "mdi:dots-horizontal",
       label: pages[0].label ? "More" : "",
-      popup: pages.slice(slots - 1),
+      popup: more,
       tap_action: { action: "open-popup" },
+      // nothing to open while every page in it is hidden
+      ...(more.every((r) => Array.isArray(r.show)) ? { show: [{ condition: "or", conditions: more.map((r) => ({ condition: "and", conditions: r.show })) }] } : {}),
     });
   }
   routes.push(...tail);
@@ -452,7 +562,8 @@ export function layoutNavbarRoutes(pages, lightRoute, max = MAX_NAVBAR_BUTTONS, 
 function lightButton(cfg, base, pal) {
   const lights = pageLights(cfg);
   const light = cfg.navbar.light_entity;
-  if (!lights.length && !light) return null;
+  const show = cfg._visible?.light;
+  if ((!lights.length && !light) || show === false) return null;
   const template = (on, off, unavailable) => [
     "[[[",
     `  const s = ${JSON.stringify(lights.length ? lights.map((x) => x.entity) : [light])}.map((e) => hass.states[e]?.state);`,
@@ -468,32 +579,36 @@ function lightButton(cfg, base, pal) {
       ? { url: `/${base}/${LIGHTS_PATH}` }
       : { url: "", tap_action: { action: "toggle", entity: light }, hold_action: { action: "more-info", entity: light } }),
     icon_color: template(pal.mark || pal.accent, idle, idle),
+    show,
   };
 }
 
 function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   const pages = [];
   const tail = []; // the climate fan goes below the "More" popup, above the light
+  const visible = cfg._visible || { pages: {}, screens: [] };
+  const add = (list, route, show) => { if (show !== false) list.push({ ...route, show }); };
   for (const key of pageOrder(cfg)) {
     const meta = PAGE_META[key];
     if (!cfg.pages[key].enabled) continue;
     if (KS_PAGES.includes(key) && ksChosen(cfg, key)) {
       // Kiosk Satellite's own view: the button runs an action instead of going to a page of this dashboard
-      if (ksActive(cfg, key)) pages.push({ icon: meta.icon, label: cfg.show_labels ? meta.label : "", url: "", tap_action: ksAction(cfg, key) });
+      if (ksActive(cfg, key)) add(pages, { icon: meta.icon, label: cfg.show_labels ? meta.label : "", url: "", tap_action: ksAction(cfg, key) }, visible.pages[key]);
       continue;
     }
     const route = { icon: key === "home" && cfg.pages.home.screens?.[0]?.icon ? cfg.pages.home.screens[0].icon : meta.icon, label: cfg.show_labels ? meta.label : "", url: `/${base}/${meta.path}` };
     // Climate is a pop-up on the current page, not a page of its own
-    if (key === "climate") { route.url = CLIMATE_HASH; tail.push(route); continue; }
-    pages.push(route);
+    if (key === "climate") { route.url = CLIMATE_HASH; add(tail, route, visible.pages[key]); continue; }
+    add(pages, route, key === "home" ? visible.screens[0] : visible.pages[key]);
     // more home screens each get a button after Home
-    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) pages.push({ icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", label: cfg.show_labels ? `Home ${i + 1}` : "", url: `/${base}/home-${i + 1}` });
+    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) add(pages, { icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", label: cfg.show_labels ? `Home ${i + 1}` : "", url: `/${base}/home-${i + 1}` }, visible.screens[i]);
   }
   // Kiosk Satellite shortcuts follow the pages (and move into the "More" pop-up with them when the bar is full)
-  for (const sc of cfg._navShortcuts || []) pages.push({ icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action });
+  for (const sc of cfg._navShortcuts || []) add(pages, { icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action }, sc.show);
   const pal = cfg.palette || DEFAULT_PALETTE;
   const lightRoute = lightButton(cfg, base, pal);
-  const routes = layoutNavbarRoutes(pages, lightRoute, formOf(cfg.device).maxButtons, tail);
+  const routes = withHidden(layoutNavbarRoutes(pages, lightRoute, formOf(cfg.device).maxButtons, tail));
+  if (!routes.length) routes.push({ icon: "mdi:home", label: "", url: `/${base}/${PAGE_META.home.path}`, hidden: true }); // Navbar Card needs a button, also when this user sees none
   const card = {
     type: "custom:navbar-card",
     routes,
@@ -1999,12 +2114,19 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
     if (ksChosen(cfg, "cameras")) cfg.pages.cameras.ks_entity = ksPick(hass, cfg.pages.cameras.ks_entity, found.buttons.find((b) => /camera/.test(b)) || found.buttons[0] || "");
   }
   // the navbar's Kiosk Satellite shortcuts, each with the action its button runs
+  if (!cfg.navbar.hide) {
+    cfg._visible = {
+      pages: Object.fromEntries(Object.keys(PAGE_META).filter((k) => k !== "home" && cfg.pages[k].enabled).map((k) => [k, settleVisibility(cfg.pages[k].visibility, hass, PAGE_META[k].label)])),
+      screens: cfg.pages.home.screens.map((s, i) => settleVisibility(s.visibility, hass, i ? `Home ${i + 1}` : "Home")),
+      light: settleVisibility(cfg.navbar.light_visibility, hass, "light"),
+    };
+  }
   cfg._navShortcuts = cfg.kiosk_satellite.enabled && !cfg.navbar.hide
     ? (cfg.navbar.shortcuts || [])
         .map((sc) => {
           const tap_action = ksShortcutAction(cfg, hass, { shortcut: sc.view, shortcut_view: sc.shortcut_view });
           if (!tap_action) return null;
-          return { tap_action, icon: sc.icon || KS_ICONS[sc.view] || "mdi:gesture-tap", label: sc.name || (sc.view === "cameras" && ksCameraName(hass, sc.shortcut_view)) || KS_SHORTCUTS[sc.view] || "" };
+          return { tap_action, show: settleVisibility(sc.visibility, hass, `"${sc.name || KS_SHORTCUTS[sc.view] || sc.view}" shortcut`), icon: sc.icon || KS_ICONS[sc.view] || "mdi:gesture-tap", label: sc.name || (sc.view === "cameras" && ksCameraName(hass, sc.shortcut_view)) || KS_SHORTCUTS[sc.view] || "" };
         })
         .filter(Boolean)
     : [];
@@ -2085,6 +2207,12 @@ const LABELS = {
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
   header_users: "Users who still see the header (display names, comma separated)",
   light_action: "Light button",
+  show_when: "Show this button",
+  cond_entity: "Entity",
+  cond_is: "Condition",
+  cond_state: "State",
+  cond_users: "Users",
+  cond_yaml: "Conditions (YAML)",
   light_entity: "Light (optional)",
   hide: "Hide the navbar and swipe left or right between pages instead",
   weather: "Weather entity (optional)",
@@ -2351,6 +2479,10 @@ class SharedDisplayEditor extends HTMLElement {
     }
     if (id === "pages" && !PAGE_ORDER.some((k) => c.pages[k].enabled)) return "Turn on at least one page.";
     if (id === "navbar" && c.navbar.light_action === "page" && !c.navbar.hide && !pageLights(c).length) return "Add at least one light, or let the light button switch one light.";
+    for (const [, name, holder, field] of id === "pages" || id === "navbar" ? this._conditional(id) : []) {
+      const problem = conditionProblem(holder[field]);
+      if (problem) return `${name}: ${problem}`;
+    }
     if (id === "satellite" && c.kiosk_satellite.enabled && !ksRef(c.kiosk_satellite)) return "Choose your Kiosk Satellite device.";
     if (id === "cameras" && ksChosen(c, "cameras")) return c.pages.cameras.ks_entity ? "" : "Choose the Kiosk Satellite button that shows your camera view.";
     if (id === "calendar" && ksChosen(c, "calendar")) return c.pages.calendar.ks_entity ? "" : "Choose the Kiosk Satellite Calendar view entity.";
@@ -2615,7 +2747,65 @@ class SharedDisplayEditor extends HTMLElement {
     let users;
     try { users = await this._hass.callWS({ type: "config/auth/list" }); } catch (e) { /* not an administrator */ }
     this._users = Array.isArray(users) ? users.filter((u) => u.is_active && !u.system_generated).map((u) => ({ value: u.id, label: u.name || u.username || u.id })) : [];
-    if (this._steps()[this._step] === "displays") this._render();
+    if (["displays", "pages", "navbar"].includes(this._steps()[this._step])) this._render();
+  }
+
+  // The buttons that can have conditions on a step: [key, name, the object that holds them, the setting's name].
+  _conditional(step) {
+    const c = this._config;
+    if (c.navbar.hide) return [];
+    if (step === "pages") return pageOrder(c).filter((k) => c.pages[k].enabled).flatMap((k) =>
+      k === "home" ? c.pages.home.screens.map((s, i) => [`home-${i}`, i ? `Home ${i + 1}` : "Home", s, "visibility"]) : [[k, PAGE_INFO[k].title, c.pages[k], "visibility"]]);
+    return [
+      ...(c.navbar.light_action === "page" || c.navbar.light_entity ? [["light", "Light button", c.navbar, "light_visibility"]] : []),
+      ...(c.kiosk_satellite.enabled ? (c.navbar.shortcuts || []).map((s, i) => [`shortcut-${i}`, `Shortcut ${i + 1}`, s, "visibility"]) : []),
+    ];
+  }
+
+  // When a button shows: always, by one entity's state, by user, or any conditions as YAML. Conditions the simple fields can't show open as YAML.
+  _visibility(parent, step, key) {
+    const entry = () => this._conditional(step).find((x) => x[0] === key); // looked up each time: a form replaces a shortcut when it changes
+    if (!entry()) return;
+    const [, , holder, field] = entry();
+    const list = asList(holder[field]), one = list.length === 1 && isObj(list[0]) ? list[0] : null;
+    const only = (...keys) => Object.keys(one).every((k) => keys.includes(k));
+    const simple = !list.length ? "always"
+      : one && one.condition === "state" && only("condition", "entity", "entity_id", "state", "state_not") && !(one.state !== undefined && one.state_not !== undefined) && [one.entity_id || one.entity, one.state ?? one.state_not].every((v) => typeof v === "string") ? "state"
+      : one && one.condition === "user" && only("condition", "users") && Array.isArray(one.users) ? "users" : "custom";
+    const modes = this._visMode || (this._visMode = {});
+    const mode = modes[key] === "custom" ? "custom" : simple;
+    const set = (value, rerender) => this._change(() => { const [, , h] = entry(); if (value === undefined) delete h[field]; else h[field] = value; }, rerender);
+    this._form(parent, [{ name: "show_when", required: true, selector: { select: { mode: "dropdown", options: [{ value: "always", label: "Always" }, { value: "state", label: "When an entity has a state" }, { value: "users", label: "Only for some users" }, { value: "custom", label: "Custom (YAML)" }] } } }], { show_when: mode }, (v) => {
+      if (!v.show_when || v.show_when === mode) return;
+      modes[key] = v.show_when;
+      set({ always: undefined, state: [{ condition: "state", entity: "", state: "" }], users: [{ condition: "user", users: [] }], custom: list }[v.show_when], true);
+    });
+    if (mode === "state") {
+      const id = one.entity_id || one.entity, not = one.state_not !== undefined;
+      this._form(parent, [
+        { name: "cond_entity", required: true, selector: { entity: {} } },
+        { name: "cond_is", required: true, selector: { select: { mode: "dropdown", options: [{ value: "is", label: "is" }, { value: "not", label: "is not" }] } } },
+        { name: "cond_state", required: true, selector: id ? { state: { entity_id: id } } : { text: {} } },
+      ], { cond_entity: id, cond_is: not ? "not" : "is", cond_state: one.state ?? one.state_not }, (v) => {
+        const entity = v.cond_entity || "", changed = entity !== id;
+        set([{ condition: "state", [one.entity_id ? "entity_id" : "entity"]: entity, [v.cond_is === "not" ? "state_not" : "state"]: changed ? "" : v.cond_state || "" }], true);
+      });
+    }
+    if (mode === "users") {
+      if (!this._users && !this._usersAsked && this._hass) { this._usersAsked = true; this._loadUsers(); }
+      const known = this._users || [];
+      const options = [...known, ...one.users.filter((u) => !known.some((k) => k.value === u)).map((u) => ({ value: u, label: u }))];
+      this._form(parent, [{ name: "cond_users", selector: { select: { multiple: true, options } } }], { cond_users: one.users }, (v) => set([{ condition: "user", users: v.cond_users || [] }], true));
+      if (this._users && !known.length) this._el("p", "note", "The list of users is only shown to administrators.", parent);
+    }
+    if (mode === "custom") {
+      this._form(parent, [{ name: "cond_yaml", selector: { object: {} } }], { cond_yaml: list }, (v) => {
+        set(asList(v.cond_yaml).length ? v.cond_yaml : undefined, false); // no re-render: the editor would lose the cursor
+        problem.textContent = conditionProblem(v.cond_yaml);
+      });
+      const problem = this._el("p", "err", conditionProblem(list), parent);
+      this._el("p", "note", "All conditions must be true. Supported: state, numeric_state, user, screen, time, and, or, not.", parent);
+    }
   }
 
   _step_displays(body) {
@@ -2697,7 +2887,19 @@ class SharedDisplayEditor extends HTMLElement {
     }
     // the order of the chosen pages: in the navbar, in the wizard and when swiping
     const chosen = pageOrder(this._config).filter((k) => this._config.pages[k].enabled);
-    if (chosen.length < 2) return;
+    if (chosen.length > 1) this._pageOrder(body, chosen);
+    const buttons = this._conditional("pages");
+    if (!buttons.length) return;
+    this._el("h3", "", "When each button shows", body).style.marginTop = "24px";
+    this._el("p", "note", "A condition only hides the button in the navbar. The page itself still opens from its address.", body);
+    for (const [key, name] of buttons) {
+      const row = this._el("div", "cardbox", undefined, body);
+      this._el("h3", "", name, row);
+      this._visibility(row, "pages", key);
+    }
+  }
+
+  _pageOrder(body, chosen) {
     const head = this._el("h3", "", "Order", body);
     head.style.marginTop = "24px";
     this._el("p", "note", "The order of the pages in the navbar and when swiping between them. The first page is the one the dashboard opens on.", body);
@@ -3034,9 +3236,10 @@ class SharedDisplayEditor extends HTMLElement {
       this._list(light, lights, [{ name: "entity", label: "Light", selector: entity }, { name: "name", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }], "Add light", { entity: "", name: "", icon: "" }, max);
       this._el("p", "note", `The light button at the bottom of the navbar opens this page. It shows as on while any of these lights is on. A tablet has room for ${FORMS.tablet.maxLights} lights and a small screen for the first ${FORMS.small.maxLights}.`, body);
     } else {
-      this._form(light, [{ name: "light_entity", selector: entity }], n, (v) => this._change((c) => (c.navbar.light_entity = v.light_entity || "")));
+      this._form(light, [{ name: "light_entity", selector: entity }], n, (v) => this._change((c) => (c.navbar.light_entity = v.light_entity || ""), !v.light_entity !== !n.light_entity)); // the button's conditions come and go with it
       this._el("p", "note", "Adds a light button to the bottom of the navbar that switches this light on and off.", body);
     }
+    this._visibility(this._el("div", "", undefined, body), "navbar", "light");
     if (!ks.enabled) return;
 
     // Kiosk Satellite shortcuts: buttons that open one of its views
@@ -3066,7 +3269,8 @@ class SharedDisplayEditor extends HTMLElement {
           this._change(() => (list[i] = v), (v.view === "cameras") !== (sc.view === "cameras"));
         }
       );
-      this._button(row, "Remove", () => this._change(() => list.splice(i, 1), true), "btn small");
+      this._visibility(row, "navbar", `shortcut-${i}`);
+      this._button(row, "Remove", () => this._change(() => { list.splice(i, 1); this._visMode = {}; }, true), "btn small"); // the others move up
     });
     this._button(body, "Add shortcut", () => this._change(() => list.push({ view: "calendar", name: "", icon: "" }), true), "btn small");
   }

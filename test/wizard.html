@@ -16,7 +16,7 @@ next(); ok("Kiosk Satellite question comes after the device", q("h2").textConten
 next(); ok("Navigation step comes next, with a picture of the Home page with and without the navbar", q("h2").textContent==="Navigation" && qa(".tile").length===2 && qa("img.shot").length===2 && qa("img.shot").every(x=>x.src.startsWith("data:image/jpeg")));
 next(); ok("background step: 7 colour schemes, 3 modes and 3 backgrounds (no bundled photos)", qa(".tile").length===13 && !qa(".tile").some(t=>t.textContent.includes("Rocket ship")));
 qa(".tile")[1].click(); ok("ocean", el._config.color_scheme==="ocean" && el._config.background==="scheme");
-next(); ok("pages step", qa(".tile").length===8);
+next(); ok("pages step", qa(".tile").length===9);
 qa(".tile")[1].click(); ok("baby enabled", el._config.pages.baby.enabled);
 next(); ok("home config step", q("h2").textContent==="Home page");
 next(); ok("baby step", q("h2").textContent==="Baby monitor page");
@@ -371,5 +371,10 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   [...e.querySelectorAll("button")].filter(b=>b.textContent==="Remove").forEach(()=>[...e.querySelectorAll("button")].find(b=>b.textContent==="Remove").click());
   ok("Timer: removing them all goes back to a page without helpers", t().entities.length===0 && t().entity==="");
   ok("Timer: without helpers there is no alert player to choose", !pf()); e.remove(); }
+{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"}); const before=e._steps().includes("music"); e._config.pages.music.enabled=true; e._step=e._steps().indexOf("music"); e._render();
+  const f=e.querySelector("ha-form"), pick=(entity)=>f.dispatchEvent(new CustomEvent("value-changed",{detail:{value:{entity}}}));
+  ok("Music: the step comes only with the page, and offers only Music Assistant players", !before && e._steps().includes("music") && JSON.stringify(f.schema[0].selector.entity.filter)==='{"integration":"music_assistant","domain":"media_player"}');
+  const none=e._validate("music"); pick("media_player.example"); const set=e._validate("music")===""&&e._config.pages.music.entity==="media_player.example"; pick(undefined);
+  ok("Music: a player is needed", none==="Choose a player." && set && e._config.pages.music.entity==="" && !!e._validate("music")); e.remove(); }
 document.getElementById("out").textContent=res.join("\n");
 </script>

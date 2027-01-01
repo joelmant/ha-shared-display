@@ -61,6 +61,10 @@ actions:
       media_content_type: music
 ```
 
+**To stop the sound from the display,** choose the same player as **Alert player** on the wizard's Timer step. **Stop** on "Time's up", or a tap anywhere on that panel, then clears the message and stops that player, whatever it is playing. Without an alert player, Stop only clears the message on that display.
+
+"Time's up" and Stop show for a minute, and only on a display whose Timer page was opened while the timer ran.
+
 If a timer ends while Home Assistant is restarting, this automation doesn't run. After a power cut, a timer started in the last 15 minutes can be lost.
 
 **Without helpers,** the page uses the Simple Timer Card. Timers then live in that one browser. Voice timers only show this way, not on a page with helpers.

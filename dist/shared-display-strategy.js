@@ -1261,7 +1261,7 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { rows = QUADRANT_ROWS, narrow 
   if (domain === "light") return isDimmable(e, hass) ? button("slider", toggle, { button_action: { tap_action: toggle } }) : button("switch", toggle);
   if (domain === "fan") return button(attrs.percentage !== undefined || feat & 1 ? "slider" : "switch", toggle);
   if (domain === "cover") return button(feat & 4 ? "slider" : "state", toggle);
-  if (domain === "input_number" || domain === "number") return button("slider", more);
+  if (domain === "input_number" || domain === "number") return button("slider", more, { button_action: { tap_action: more } });
   // the full player in a quadrant of its own (b.media "wide", the default) or play/pause only (b.media "compact", or a narrow card)
   if (domain === "media_player") return mediaBlock(b, rows, pal, f, !narrow && b.media !== "compact");
   // thermostat (electric blanket, heater ...): drag to set the temperature, tap the card to switch it on and off, tap the icon

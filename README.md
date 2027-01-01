@@ -12,10 +12,28 @@ Turn on the ones you want:
 - **Timer:** quick-start buttons, custom timers and a list of running timers.
 - **Shopping list:** a to-do list sized for touch.
 - **Climate:** a thermostat pop-up opened from the navbar.
+- **Lights:** up to 6 lights, or 4 on small screens, opened from the navbar's light button.
 - **Cameras:** swipe between several cameras.
 - **Baby monitor:** one full-screen live camera.
 
 The navbar shows up to 7 buttons, or 5 on small screens; extra pages move into a "More" pop-up. You can also hide the navbar and swipe between pages.
+
+## Navbar buttons
+
+**Light button.** It can switch one light, or open the Lights page. Choose which on the wizard's **Navigation** step. With the Lights page, the button shows as on when any light on the page is on.
+
+**When a button shows.** Each button can have conditions: when an entity has a state, only for some users, or your own in YAML. Set them in the wizard where you choose the pages, or on the **Navigation** step for the light button. They follow Home Assistant's dashboard conditions, and all of them must be true. For example, this part of the `strategy:` block shows the Calendar button only while guest mode is off:
+
+```yaml
+pages:
+  calendar:
+    visibility:
+      - condition: state
+        entity: input_boolean.example_guest_mode
+        state: "off"
+```
+
+You can use `state`, `numeric_state`, `user`, `screen`, `time`, `and`, `or` and `not`. A condition only hides the button: the page still opens from its address, so don't use it to keep a page private.
 
 ## Device profiles
 
@@ -52,7 +70,7 @@ Install these from the Marketplace. You only need the ones for the pages you tur
 | Most pages | [card-mod](https://github.com/thomasloven/lovelace-card-mod) |
 | Home | [Mushroom](https://github.com/piitaya/lovelace-mushroom), [Advanced Digital Clock](https://github.com/sierramike/lovelace-advanced-digital-clock) |
 | Home with cards | [Bubble Card](https://github.com/Clooos/Bubble-Card), [Mini Graph Card](https://github.com/kalkih/mini-graph-card) |
-| Climate | [Bubble Card](https://github.com/Clooos/Bubble-Card) |
+| Climate, Lights | [Bubble Card](https://github.com/Clooos/Bubble-Card) |
 | Calendar | [Calendar Card Pro](https://github.com/alexpfau/calendar-card-pro) |
 | Timer | [Simple Timer Card](https://github.com/eyalgal/simple-timer-card) |
 | Cameras, Baby monitor | [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) |

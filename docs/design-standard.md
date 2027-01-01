@@ -2,7 +2,7 @@
 
 What a shared display built with this strategy should look like and how it should behave. A shared display is a wall tablet, a small Raspberry Pi screen or a smart display that several people use, often from across the room.
 
-- Describes **v0.6.0** ("Now") and what later releases must reach ("Standard").
+- Describes **v0.7.0** ("Now") and what later releases must reach ("Standard").
 - Rules have IDs (`T-1`, `L-3`). Quote the ID in commits and reviews.
 - `vh` is 1% of the screen height. Pixels are CSS pixels.
 - Example sizes in pixels are for the reference sizes in L-1: `tablet` 1340 × 800, `small` 788 × 394.
@@ -12,7 +12,7 @@ What a shared display built with this strategy should look like and how it shoul
 
 | Mark | Meaning |
 |---|---|
-| No mark | Read from the v0.6.0 strategy code |
+| No mark | Read from the v0.7.0 strategy code |
 | **[Card]** | What a third-party card does by itself. Checked in Bubble Card 3.4.3 and Navbar Card 1.8.0. Can change when the card is updated |
 | **[Trial]** | Seen on one 1340 × 800 tablet with a glass-style theme, December 2026. **Not in the strategy code, and not proof of how it behaves elsewhere.** Check again before relying on it |
 
@@ -22,7 +22,7 @@ Numbers in the "Standard" column and in the rules are design targets. The `table
 
 ### Where values come from now
 
-| Kind | Now (v0.6.0) | Source in `dist/shared-display-strategy.js` |
+| Kind | Now (v0.7.0) | Source in `dist/shared-display-strategy.js` |
 |---|---|---|
 | Colours | Five, from the chosen colour scheme or picked from the background picture. The user can change each one in the wizard | `SCHEMES`, `resolvePalette()`, `paletteFromClusters()`, `applyPaletteOverride()` |
 | Panel colours | Worked out from those five, and darkened (dark set) or lightened (light set) until text is readable | `panelBg()`, `solidBg()`, `darkenFor()`, `lightenFor()` |
@@ -93,13 +93,17 @@ All components follow these rules:
 
   "On" includes open, opening, closing, unlocked, unlocking, cleaning, mowing and active. Scenes, scripts and buttons have no on or off, so they only say when they are unavailable.
 
-  **Now:** as above, with one exception: tapping an unavailable tile still does its normal action.
+  **Now:** as above, with these exceptions:
+
+  - An unavailable graph ignores hold as well as tap.
+  - The weather card on Home is Home Assistant's own, and still opens details on a tap.
+  - Tiles that open a Kiosk Satellite view have no entity, so they are never unavailable.
 - **C-2 Proportions.** Text and icons are never stretched or squashed. Their width-to-height ratio is within 5% of the same text or icon in a plain card on the same screen.
 - **C-3 Touch.** Hold opens the entity's details. Tap does the most useful thing for that kind of entity.
 
 ### Clock header
 
-| | Now (v0.6.0) | Standard |
+| | Now (v0.7.0) | Standard |
 |---|---|---|
 | Card | Advanced Digital Clock | Same |
 | Size | Beside blocks: time 19vh, date 5vh (`small`: 26vh and 9vh, with a short date). Clock only: time 29vh, date 7vh (`small`: 32vh and 9vh) | Time at least `glance`, date at least `read` |
@@ -110,7 +114,7 @@ All components follow these rules:
 
 ### Room and control tile
 
-| | Now (v0.6.0) | Standard |
+| | Now (v0.7.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `button` type | Same |
 | Size | One quadrant (4 rows, 42.5vh with the navbar), or half a quadrant | Same grid |
@@ -118,13 +122,13 @@ All components follow these rules:
 | Text | Full tile: name and state 4.6vh. Half tile: 4.3vh. Icon 6.5vh. `small`: 9vh text, 11vh icon | Name at least `read` |
 | Radius | `3vh` | T-4 |
 | States | As C-1, for every kind of entity | C-1 |
-| Tap | Toggles, runs, or opens details, by entity type. Valves and locks show their state, and only open details | Same. Whether tap operates them is an option |
+| Tap | Toggles, runs, or opens details, by entity type. Scenes, scripts and buttons run from a tap anywhere on the tile. Covers without a position only move from a tap on the icon. Valves and locks show their state, and only open details | Same. Whether tap operates valves and locks is an option |
 
 On a full tile the name is in the top right corner and the state in the bottom right. On a half tile both are at the bottom left.
 
 ### Sensor tile
 
-| | Now (v0.6.0) | Standard |
+| | Now (v0.7.0) | Standard |
 |---|---|---|
 | Card | Mini Graph Card for a graph, Bubble Card for a value | Same |
 | Size | Graph: a full quadrant. Value: full or half | Same |
@@ -135,7 +139,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Media tile (Music Assistant and other players)
 
-| | Now (v0.6.0) | Standard |
+| | Now (v0.7.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `media-player` type | Same, or Home Assistant's own media control card |
 | Size | Full quadrant, or half with play/pause only | Same |
@@ -149,16 +153,46 @@ Cards that load code, fonts or CSS from outside the Home Assistant server are no
 
 ### Navbar
 
-| | Now (v0.6.0) | Standard |
+| | Now (v0.7.0) | Standard |
 |---|---|---|
 | Card | Navbar Card, floating, right side | Same |
 | Size | `tablet`: 68px buttons, 36px icons, up to 7 buttons. `small`: 56px buttons, 28px icons, up to 5. 8px gap | `tablet`: 68px buttons, up to 7. `small`: 56px buttons, up to 5. Extra pages go into "More" |
 | Padding | Not set by the strategy. 12px top and bottom, 8px at the sides **[Card]** | 12px top and bottom, 8px at the sides, 8px between buttons |
-| Labels | The wizard offers text labels under the icons, but they never appear: Navbar Card needs its own `show_labels` option, which the strategy doesn't set | The option works, or is removed |
+| Labels | None. An old `show_labels` setting is kept and ignored | None |
 | Radius | `3vh` | T-4 |
-| States | Current page: icon in `accent`, on a 30% `accent` background. Light button turns yellow when on, or dark amber in the light set. Pressed as C-1 | Current page: same. Light button: a different icon for on and off, using `accent` and not yellow (T-2) |
+| States | Current page: icon in `accent`, on a 30% `accent` background. Light button: a filled bulb in `accent` when on, an outline in `text` when off, and a bulb with an alert mark when unavailable. Pressed as C-1 | Same |
+| Light button | Toggles one light, or opens the Lights page (`navbar.light_action`) | Same |
+| Visibility | Each button can have conditions, see below | Same |
 
 The highlight changes with the colour scheme. With colours from the picture, `accent` is picked from it. A light blue highlight on a photo with a pale sky is correct.
+
+**Button conditions.** `visibility` is a list of Home Assistant dashboard conditions, and all of them must be true. It can be set on a page (`pages.<page>.visibility`), a home screen (`pages.home.screens[n].visibility`), a shortcut (`navbar.shortcuts[n].visibility`) and the light button (`navbar.light_visibility`).
+
+- **Supported:** `state`, `numeric_state`, `user`, `screen`, `time`, `and`, `or` and `not`. They follow Home Assistant's rules: a missing entity counts as `unknown`, and `not` is true unless all its conditions are met.
+- **Not supported:** `template`, `sun`, `zone`, `device`, `location`, `view_columns` and `for`. The wizard refuses them. In hand-written config the button stays visible, and the browser console says why.
+- A condition hides the button, not the page. The page still opens from its address, and by swiping when the navbar is hidden.
+- If a condition can't be checked, the button shows.
+- A button hidden by user conditions alone takes no space. Other hidden buttons keep their place when the strategy works out whether "More" is needed. "More" hides when everything in it is hidden.
+- `time` and `screen` are checked again at the next state change in Home Assistant, usually within seconds.
+
+### Lights page
+
+| | Now (v0.7.0) | Standard |
+|---|---|---|
+| Card | The room and control tile | Same |
+| Opened by | The navbar light button, when `light_action` is `page`. It can also be a start page. There is no Lights page while the navbar is hidden | Same |
+| Number | Up to 6 lights on `tablet`, 4 on `small`, from `pages.lights.entities` | Same |
+| Layout | 1 or 2 lights: full-height tiles. 3 or 4: two by two. 5 or 6: three columns by two rows, laid out like half tiles | Same. No scrolling |
+| States | As C-1 | C-1 |
+
+### Climate pop-up
+
+| | Now (v0.7.0) | Standard |
+|---|---|---|
+| Card | `tablet`: Home Assistant's thermostat card in a Bubble Card pop-up. `small`: Bubble Card, `climate` type | Same |
+| Colours | The panel and text of the set in use, with no see-through. Heating and cooling have their own tints | T-2, T-3, T-7 |
+| Text and buttons | At least `read` and `touch`. The opened mode and fan lists on `small` are smaller (gap 39) | T-6, L-5 |
+| Radius | `3vh`; buttons `999px` | T-4 |
 
 ## 3. Layouts by form factor
 
@@ -187,7 +221,7 @@ The highlight changes with the colour scheme. With colours from the picture, `ac
 
   An 8" tablet needs about a quarter more. These numbers are calculated, not yet checked on a wall. A value too long for its tile may be smaller than `glance`, but never smaller than `read`.
 
-- **L-7 No scrolling** on Home, Weather or Timer.
+- **L-7 No scrolling** on Home, Lights, Weather or Timer.
 
 ### Kiosk screenshots can be wrong
 
@@ -203,7 +237,7 @@ Tile text once looked squashed and the clock's digits narrow in screenshots take
 | Dashboard URL | `dashboard-shared-<formfactor>` | `dashboard-shared-tablet` |
 | Dashboard title | `Shared <Form factor>` | Shared Tablet |
 | Test dashboard | `dashboard-shared-<formfactor>-test` | `dashboard-shared-tablet-test` |
-| View path | The page's name | `home`, `home-2`, `weather`, `calendar`, `timer` |
+| View path | The page's name | `home`, `home-2`, `lights`, `weather`, `calendar`, `timer` |
 | Config template | `shared-<formfactor>-<purpose>` | `shared-tablet-kitchen` |
 | Entity | `<domain>.<area>_<device>[_<function>]` | `light.example_room_lamp` |
 
@@ -283,25 +317,35 @@ The strategy itself needs no modules.
 
 ## 8. Gap list
 
-Where v0.6.0 doesn't meet the standard. Numbers are never reused.
+Where v0.7.0 doesn't meet the standard. Numbers are never reused.
 
-| # | Gap in v0.6.0 | Rules | Release |
+| # | Gap in v0.7.0 | Rules | Release |
 |---|---|---|---|
-| 15 | The navbar light button can only toggle one light | C-3 | J-4/J-5 |
-| 16 | Navbar items can't be shown or hidden by condition | N-2 | J-4/J-5 |
 | 17 | Running countdown is 7vh, about half of `glance` | L-6 | F-3 |
 | 18 | Timers live in the browser unless a timer entity is set, and the end alert depends on the browser (little or no sound **[Trial]**) | C-1 | F-3 |
 | 19 | Media tile hides title and artist. No music page | Media tile | J-3 |
 | 20 | Home cards can't be shown or hidden by Home Assistant | N-2 | J-6/J-7 |
 | 21 | No supported way for Home Assistant to choose a display's page | D-4 | J-6/J-7 |
-| 26 | The navbar light button shows its state by colour alone, in a fixed yellow (dark amber in the light set) | C-1, T-2 | J-4/J-5 |
-| 28 | The wizard's "Show text labels under navbar icons" option has no effect | Navbar | J-4/J-5 |
-| 29 | Tapping an unavailable tile still does its normal action. The tap can't depend on the state | C-1 | J-4/J-5 |
-| 31 | Cameras, Baby monitor, the Climate pop-up and the running timer view still have some sizes of their own | T-1 | Running timer: F-3. Climate pop-up: J-4/J-5. Cameras and Baby monitor: not planned |
+| 31 | Cameras, Baby monitor and the running timer view still have some sizes of their own | T-1 | Running timer: F-3. Cameras and Baby monitor: not planned |
 | 32 | `auto` is read when the page loads. A change of light or dark mode shows after a reload | T-7 | Not planned: following it live needs a hook Home Assistant has deprecated |
-| 33 | One image brightness for both sets, so a brighter picture in light mode is also brighter in dark mode with `auto` | T-3, T-7 | To decide |
-| 34 | The text on the Timer's secondary buttons, such as Custom, is under 4.5:1 in the dark set on Ocean (2.7), Dusk (2.9) and Forest (2.2) | T-3 | To decide |
-| 35 | The Climate pop-up is always dark | T-7 | J-4/J-5 |
+| 33 | One image brightness for both sets, so a brighter picture in light mode is also brighter in dark mode with `auto` | T-3, T-7 | Not planned |
+| 37 | On a number tile, a tap outside the icon uses the card's own toggle, which does nothing useful for a number. Tapping the icon opens details | C-3 | No release set |
+| 39 | On `small`, the text in the Climate pop-up's opened mode and fan lists is smaller than `read` | L-6 | To decide |
+
+### Closed in v0.7.0 (J-4/J-5)
+
+| # | Gap in v0.6.0 | How it was closed |
+|---|---|---|
+| 15 | The navbar light button could only toggle one light | It can open a Lights page instead |
+| 16 | Navbar items couldn't be shown or hidden by condition | Each button can have Home Assistant conditions. See Navbar |
+| 26 | The navbar light button showed its state by colour alone, in a fixed yellow (dark amber in the light set) | A different icon for on, off and unavailable, in the palette's colours |
+| 28 | The wizard's "Show text labels under navbar icons" option had no effect | The option is removed |
+| 29 | Tapping an unavailable tile still did its normal action | An invisible cover takes the taps while the entity is unavailable. What is left is listed under C-1 |
+| 31 | The Climate pop-up had some sizes of its own (the rest of gap 31 is still open) | Its sizes come from the form factor |
+| 34 | The text on the Timer's secondary buttons, such as Custom, was under 4.5:1 in the dark set on Ocean (2.7), Dusk (2.9) and Forest (2.2) | The text colour is chosen for the button's own colour |
+| 35 | The Climate pop-up was always dark | It uses the set in use |
+| 36 | Scenes, scripts and buttons only ran from a tap on the icon | A tap anywhere on the tile runs them |
+| 38 | The name box of the custom timer picker used the palette's raw `track`, so its text could be light on light with a picture (1.9:1 in one case) | It uses the panel colour |
 
 ### Closed in v0.6.0 (J-2)
 

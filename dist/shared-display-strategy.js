@@ -2287,6 +2287,8 @@ class SharedDisplayTimerCard extends HTMLElement {
       // beside the name and the buttons, words and lengths of an hour or more need smaller characters, but never below `glance`
       const long = r.kind === "done" ? 0.75 : { 7: 0.83, 8: 0.72 }[timerText(length).length] || 1;
       time.style.fontSize = vh(shown.length === 1 ? count : Math.max(this._form.glance, count * long));
+      // alone, "Time's up" is as wide as the page: on a narrower screen (4:3) the width decides. 20vh and 4.66 leave room for the navbar and padding
+      if (shown.length === 1 && r.kind === "done") time.style.fontSize = `min(${vh(count)}, (100vw - 20vh) / 4.66)`;
       if ((ticking && length >= 3600) || r.kind === "done") row.classList.add("long");
       if (r.kind === "unavailable") continue;
       const actions = this._el("div", "actions", "", row);

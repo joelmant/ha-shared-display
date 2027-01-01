@@ -546,6 +546,7 @@ ok("background none: the scheme's colours with nothing behind the cards", (() =>
   ok("timer helpers: converting twice changes nothing, and the given config is not changed", (() => { const raw = T({ entity: "timer.old" }), s = JSON.stringify(raw), a = normaliseConfig(raw); return JSON.stringify(normaliseConfig(a)) === JSON.stringify(a) && JSON.stringify(raw) === s; })());
   ok("timer helpers: with one set the page is our own card, with the names, lengths and colours", (() => { const c = card({ entities: two, presets: [3] }); return c.type === "custom:shared-display-timer-card" && JSON.stringify(c.entities) === '[{"entity":"timer.one","name":"Timer 1"},{"entity":"timer.two"}]' && c.presets[0] === 3 && /^#/.test(c.palette.accent) && !c.card_mod; })());
   ok("timer helpers: none set, or an entity of another kind, keeps the Simple Timer Card", card({}).type === "custom:simple-timer-card" && card({ entities: [{ entity: "" }] }).type === "custom:simple-timer-card" && (() => { const c = card({ entity: "sensor.next_timer" }); return c.type === "custom:simple-timer-card" && c.entities.join() === "sensor.next_timer"; })());
+  ok("timer helpers: the alert player reaches the card only when it is a media player", card({ entities: two, alert_player: "media_player.example" }).alert_player === "media_player.example" && !("alert_player" in card({ entities: two })) && !("alert_player" in card({ entities: two, alert_player: "light.x" })) && !JSON.stringify(card({ alert_player: "media_player.example" })).includes("media_player.example"));
   ok("timer helpers: three on a tablet, two on a small screen, each once", card({ entities: four }, { device: "tablet" }).entities.length === 3 && card({ entities: four }, { device: "echo_show_5" }).entities.length === 2 && card({ entities: ["timer.a", "timer.a"] }, { device: "tablet" }).entities.length === 1);
   ok("timer helpers: the page then needs no Simple Timer Card and no card-mod, only the navbar", (() => { const need = (timer) => missingDependencies(normaliseConfig({ configured: true, pages: { home: { enabled: false }, timer: { enabled: true, ...timer } } }), { get: () => null }).map((d) => d.element).join(); return need({ entities: two }) === "navbar-card" && need({}) === "navbar-card,simple-timer-card,card-mod"; })());
 
@@ -582,7 +583,7 @@ ok("background none: the scheme's colours with nothing behind the cards", (() =>
     c.btn("Resume").click();
     ok("card: Resume starts the same timer without a length, so it goes on from where it was", JSON.stringify(c.calls.at(-1)) === '["timer","start",{},{"entity_id":"timer.one"}]');
     c.set({ "timer.one": on(600) }); clock = at + 600000; c.el._update(); const zero = c.text(".count"); c.set({ "timer.one": idle("finished") });
-    ok("card: at the end it says Time's up, for a minute", zero === "0:00" && c.text(".count") === "Time's up" && !c.q(".actions").length && (clock += 59000, c.el._update(), c.q(".done").length === 1) && (clock += 1000, c.el._update(), !c.q(".timer").length));
+    ok("card: at the end it says Time's up, for a minute", zero === "0:00" && c.text(".count") === "Time's up" && c.text(".actions button") === "Stop" && (clock += 59000, c.el._update(), c.q(".done").length === 1) && (clock += 1000, c.el._update(), !c.q(".timer").length));
     c.off(); clearTimeout(c.el._tick); }
   clock = at;
   { const c = make({ "timer.one": idle("finished"), "timer.two": idle() });
@@ -610,6 +611,24 @@ ok("background none: the scheme's colours with nothing behind the cards", (() =>
     ok("card: one clock while a timer runs, none once the page is left, and one again on coming back", ticking === 1 && left === 0 && again === 1); }
   { const c = make({ "timer.one": idle(), "timer.two": idle() }); c.el._hass.callService = async () => { throw new Error("no"); }; c.btn("1 min").click(); await new Promise((r) => setTimeout(r)); const freed = !c.el._starting;
     ok("card: a start that fails doesn't block the next one", freed); c.off(); }
+  // "Time's up": Stop
+  { const ended = (config, more = {}) => { clock = at; const c = make({ "timer.one": on(600), "timer.two": idle() }, config); clock = at + 600000; c.set({ "timer.one": idle("finished"), ...more }); return c; };
+    const player = { alert_player: "media_player.example" }, stopped = '["media_player","media_stop",{},{"entity_id":"media_player.example"}]', up = (c) => c.q(".done").length, sent = (c) => c.calls.map((x) => JSON.stringify(x)).join();
+    let c = ended(player); clock += 999; c.btn("Stop").click(); const early = up(c) === 1 && !c.calls.length; clock += 1; c.btn("Stop").click();
+    ok("card, Stop: clears Time's up and stops the alert player, once; a tap in the first second does nothing", early && !up(c) && sent(c) === stopped);
+    c.set({}); c.el._update(); c.btn("5 min").click();
+    ok("card, Stop: the message stays away, and the timer can be started again", !up(c) && c.calls[1][1] === "start" && c.calls[1][3].entity_id === "timer.one"); c.off();
+    c = ended(player); clock += 5000; c.q(".done .count")[0].click(); ok("card, Stop: a tap anywhere on the panel does the same", !up(c) && sent(c) === stopped); c.off();
+    c = ended({}); clock += 5000; c.btn("Stop").click(); ok("card, Stop: without an alert player it only clears the message", !up(c) && !c.calls.length); c.off();
+    clock = at; c = make({ "timer.one": on(600), "timer.two": on(600) }, player); clock = at + 600000; c.set({ "timer.one": idle("finished"), "timer.two": idle("finished") }); clock += 2000; const both = up(c); c.q(".done button")[1].click();
+    ok("card, Stop: with two timers ended, only the tapped one goes", both === 2 && up(c) === 1 && c.text(".name") === "Timer 1" && c.calls.length === 1); c.off();
+    const bar = (device) => { const c = ended({ device }, { "timer.two": on(900) }), full = c.q(".bar").length; clock += 5000; c.btn("Stop").click(); const after = c.q(".bar").length; c.off(); return `${full}${after}`; };
+    ok("card, Stop: on a small screen with two panels the quick-start buttons come back after Stop; on a tablet they stay", bar("echo_show_5") === "01" && bar("tablet") === "11");
+    c = ended(player); clock += 5000; c.el._hass.callService = async () => { throw new Error("no"); }; c.btn("Stop").click(); const gone = !up(c); await new Promise((r) => setTimeout(r)); const back = up(c) === 1; clock += 55000; c.el._update();
+    ok("card, Stop: if it fails the message comes back, for the rest of its minute", gone && back && !up(c)); c.off();
+    c = ended(player); clock += 5000; c.set({}, { connected: false }); c.btn("Stop").click(); c.q(".done")[0].click(); const held = up(c) === 1 && c.btn("Stop").disabled && !c.calls.length; c.off();
+    c = ended({}); clock += 5000; c.set({}, { connected: false }); c.btn("Stop").click();
+    ok("card, Stop: without a connection it waits if there is an alert to stop, and clears the message if there is none", held && !up(c)); c.off(); clock = at; }
   { const c = make({ "timer.one": on(600), "timer.two": idle() }, { entities: [{ entity: "timer.one", name: "<img src=x onerror=1>" }, { entity: "timer.two" }] });
     ok("card: names are written as text, never as HTML", !c.q("img").length && c.text(".name").startsWith("<img")); c.off(); }
   ok("card: two countdowns of over an hour never go below `glance`, on either form factor", [["tablet", 13], ["echo_show_5", 26]].every(([device, glance]) => { const c = make({ "timer.one": on(40000, "12:30:00"), "timer.two": on(5000, "1:30:00") }, { device }); const sizes = c.q(".count").map((x) => parseFloat(x.style.fontSize)); c.off(); return sizes.length === 2 && sizes.every((x) => x >= glance); }));
@@ -620,7 +639,7 @@ ok("background none: the scheme's colours with nothing behind the cards", (() =>
       const soon = { ...on(600) }; soon.attributes.finishes_at = new Date(Date.now() + 300000).toISOString();
       const c = make({ "timer.one": soon, "timer.two": soon, "timer.three": idle() }, { palette, entities: ["timer.one", "timer.two", "timer.three"].map((entity) => ({ entity })) }); c.set({ "timer.two": idle("finished") });
       const see = (sel, on = sel) => { const fg = num(getComputedStyle(c.q(sel)[0]).color), bg = num(getComputedStyle(c.q(on)[0]).backgroundColor); const r = ratio(fg.slice(0, 3), bg.slice(0, 3)); if (r < 4.5) low.push(`${scheme}/${light ? "light" : "dark"} ${sel} ${r.toFixed(2)}`); };
-      see(".running .count", ".running"); see(".done .count", ".done"); see(".bar button"); see(".bar button.second");
+      see(".running .count", ".running"); see(".done .count", ".done"); see(".done button"); see(".bar button"); see(".bar button.second");
       const r = ratio(num(getComputedStyle(c.q(".fill")[0]).backgroundColor), num(getComputedStyle(c.q(".running")[0]).backgroundColor).slice(0, 3)), r2 = ratio(num(getComputedStyle(c.q(".fill")[0]).backgroundColor), num(getComputedStyle(c.q(".track")[0]).backgroundColor)); if (r < 3) low.push(`${scheme}/${light} fill-panel ${r.toFixed(2)}`); if (r2 < 1.5) low.push(`${scheme}/${light} fill-track ${r2.toFixed(2)}`);
       c.off(); }
     ok("card: all text reads (4.5:1) and the progress bar shows (3:1) in every scheme, light and dark" + (low.length ? " " + low.join(", ") : ""), !low.length); }

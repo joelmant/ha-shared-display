@@ -41,6 +41,7 @@ const FORMS = {
     weather: { days: 5, condition: 13.5, temp: 28, icon: 18, high: 7, low: 5 }, // the Weather page
     calendar: { event: 5, day: 8 },
     timer: 8, // text on the quick-start buttons
+    timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
   },
   // about 5 inch (reference size 788 x 394)
@@ -65,6 +66,7 @@ const FORMS = {
     weather: { days: 4, condition: 13.5, temp: 28, icon: 12, high: 9, low: 9 },
     calendar: { event: 9, day: 13 },
     timer: 9,
+    timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
   },
 };
@@ -140,7 +142,8 @@ const DEFAULT_CONFIG = {
     climate: { enabled: false, entity: "" },
     weather: { enabled: false, entity: "" },
     calendar: { enabled: false, entities: [], source: "dashboard", ks_entity: "", ks_view: "Week" }, // ks_entity: its "Calendar view" select; ks_view: Day, Week, Month or Schedule
-    timer: { enabled: false, source: "dashboard", entity: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
+    // entities: the timer helpers, each { entity, name }; entity: the first of them, which is the only one v0.7.0 and older know
+    timer: { enabled: false, source: "dashboard", entity: "", entities: [], presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -177,10 +180,11 @@ const DEPENDENCIES = [
     check: (el) => typeof el.getStubConfig === "function", wrong: "the original Digital Clock card is installed instead; remove it" },
   { element: "mushroom-empty-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
   { element: "mushroom-chips-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
-  { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
+  { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "timers", "shopping", "lights"] },
   { element: "simple-timer-card", name: "Simple Timer Card", repo: "eyalgal/simple-timer-card", pages: ["timer"] },
   { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "lights"] },
   { element: "mini-graph-card", name: "Mini Graph Card", repo: "kalkih/mini-graph-card", pages: ["homegraph"] },
+  // ("timer" is the Timer page without timer helpers; with them it is "timers", drawn by this file's own card)
   { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
   { element: "calendar-card-pro", name: "Calendar Card Pro", repo: "alexpfau/calendar-card-pro", pages: ["calendar"] },
   { element: "advanced-camera-card", name: "Advanced Camera Card", repo: "dermotduffy/advanced-camera-card", pages: ["baby", "cameras"] },
@@ -314,8 +318,24 @@ export function normaliseConfig(raw) {
   if (cfg.navbar.light_action !== "page") cfg.navbar.light_action = "toggle";
   const lights = isObj(cfg.pages.lights) ? cfg.pages.lights : {};
   cfg.pages.lights = { ...lights, entities: (Array.isArray(lights.entities) ? lights.entities : []).map((x) => (typeof x === "string" ? { entity: x } : x)).filter(isObj) };
+  // up to v0.7.0 the Timer page had one helper (entity)
+  const t = cfg.pages.timer;
+  const listed = raw?.pages?.timer?.entities;
+  t.entities = (Array.isArray(listed) ? listed : t.entity ? [t.entity] : []).map((x) => (typeof x === "string" ? { entity: x } : { ...x })).filter((x) => "entity" in x);
+  mirrorTimer(t);
   return cfg;
 }
+
+// Keeps `entity` the first timer helper, so going back to v0.7.0 still finds it. An entity of another kind is left alone: it was written by
+// hand for the Simple Timer Card, which still shows it.
+function mirrorTimer(t) {
+  const first = t.entities.find((x) => x.entity);
+  if (first || isTimer(t.entity)) t.entity = first ? first.entity : "";
+}
+const isTimer = (id) => /^timer\./.test(String(id || ""));
+// The timer helpers on the Timer page, as many as fit on the screen. None: the page uses the Simple Timer Card.
+export const pageTimers = (cfg) =>
+  cfg.pages.timer.entities.filter((x, i, all) => isTimer(x.entity) && all.findIndex((y) => y.entity === x.entity) === i).slice(0, formOf(cfg.device).timers.count.length);
 
 // The lights on the Lights page, as many as fit on the screen. None when the light button doesn't open the page, or there is no navbar to open it from.
 export const pageLights = (cfg) =>
@@ -404,7 +424,7 @@ export function ksShortcutAction(cfg, hass, b) {
 }
 
 export function missingDependencies(cfg, registry = customElements) {
-  const enabled = Object.keys(cfg.pages).filter((p) => cfg.pages[p].enabled && !ksChosen(cfg, p));
+  const enabled = Object.keys(cfg.pages).filter((p) => cfg.pages[p].enabled && !ksChosen(cfg, p)).map((p) => (p === "timer" && pageTimers(cfg).length ? "timers" : p));
   const screens = cfg.pages.home.screens || [{ layout: cfg.pages.home.layout, quick_buttons: cfg.pages.home.quick_buttons }];
   if (cfg.pages.home.enabled && screens.some((s) => s.layout in CARD_COUNTS)) enabled.push("home4");
   if (pageLights(cfg).length) enabled.push("lights");
@@ -1966,7 +1986,7 @@ function shoppingView(cfg, base) {
   return fullScreenView(cfg, base, { path: PAGE_META.shopping.path, title: "Shopping", card });
 }
 
-// The Timer page uses the Simple Timer Card (Marketplace), which shows timers from Google/Alexa-style voice
+// Without timer helpers the Timer page uses the Simple Timer Card (Marketplace), which shows timers from Google/Alexa-style voice
 // assistants and optional timer helpers, with quick-start buttons. It is shown as a list (one row per
 // timer: icon, name, time, progress bar) and restyled like the other pages: invisible card on the
 // chosen background. While no timer runs, the quick-start buttons fill the screen.
@@ -2038,6 +2058,11 @@ const timerCss = (palette, f, noNavbar) => {
 
 function timerView(cfg, base, pal) {
   const t = cfg.pages.timer;
+  const timers = pageTimers(cfg);
+  if (timers.length) {
+    const own = { type: "custom:shared-display-timer-card", entities: timers.map((x) => ({ entity: x.entity, ...(x.name ? { name: x.name } : {}) })), presets: t.presets, device: cfg.device, palette: pal, no_navbar: !!cfg.navbar.hide };
+    return fullScreenView(cfg, base, { path: PAGE_META.timer.path, title: "Timer", card: own });
+  }
   const card = {
     type: "custom:simple-timer-card",
     auto_discover_google: t.auto_discover_google !== false,
@@ -2050,6 +2075,283 @@ function timerView(cfg, base, pal) {
   if (t.entity) card.entities = [t.entity];
   return fullScreenView(cfg, base, { path: PAGE_META.timer.path, title: "Timer", card });
 }
+
+/* ---- The Timer page with timer helpers: our own card. Home Assistant runs the timers; this only draws, starts, pauses and cancels them ---- */
+
+// A length as Home Assistant writes it ("0:05:00"), in seconds.
+const hmsSeconds = (text) => {
+  const m = /^(\d+):(\d+):(\d+)/.exec(String(text || ""));
+  return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0;
+};
+// Whole seconds left. Home Assistant gives the end of a running timer, and the time left of a paused one.
+export function timerLeft(state, now = Date.now()) {
+  const a = state?.attributes || {};
+  if (state?.state === "paused") return hmsSeconds(a.remaining);
+  const end = state?.state === "active" ? Date.parse(a.finishes_at) : NaN;
+  if (Number.isNaN(end)) return 0;
+  return Math.min(Math.max(0, Math.ceil((end - now) / 1000)), hmsSeconds(a.duration) || Infinity);
+}
+// 59 -> "0:59", 3600 -> "1:00:00"
+export function timerText(seconds) {
+  const two = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+// 90 -> "1 min 30 s"
+export const lengthText = (seconds) =>
+  [[Math.floor(seconds / 3600), "h"], [Math.floor((seconds % 3600) / 60), "min"], [seconds % 60, "s"]].filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(" ") || "0 min";
+// The quick-start lengths in seconds: a number is minutes, and "30s", "5m" and "1h" work too, as in the Simple Timer Card.
+export const presetSeconds = (presets) => {
+  const out = (Array.isArray(presets) ? presets : []).map((p) => {
+    const m = /^(\d+(?:\.\d+)?)\s*(s|m|min|h)?$/i.exec(String(p).trim());
+    return m ? Math.round(m[1] * { s: 1, h: 3600 }[(m[2] || "m").toLowerCase()] || m[1] * 60) : 0;
+  }).filter((n) => n > 0 && n <= MAX_TIMER);
+  return out.length ? [...new Set(out)] : [60, 300, 600, 900];
+};
+const MAX_TIMER = 24 * 3600;
+const DONE_MS = 60000; // how long "Time's up" stays
+const WAIT_MS = 2000; // how long the quick-start buttons wait for Home Assistant to confirm a start
+
+// What a timer is doing: "running", "paused", "done" (it ended while this page watched), "idle" or "unavailable".
+export const timerKind = (state, done) =>
+  state?.state === "active" ? "running" : state?.state === "paused" ? "paused" : state?.state === "idle" ? (done ? "done" : "idle") : "unavailable";
+// The timer a quick-start button starts: the first idle one, before one that still says "Time's up". Never one in use.
+export const freeTimer = (rows) => (rows.find((r) => r.kind === "idle") || rows.find((r) => r.kind === "done"))?.entity;
+
+const timerCardCss = (pal, f, noNavbar) => {
+  const size = (n) => `font-size: ${vh(n)};`;
+  const fill = (hex, ink) => `background: ${hex}; color: ${ink};`;
+  const gap = vh(f.gap), inner = vh(f.inner), pad = vh(f.pad);
+  const ink = inkOn(pal), ink2 = pal.ink2 || inkOn(pal, pal.accent2), small = f === FORMS.small;
+  return [
+    `:host { display: block; height: calc(100vh - 8px); box-sizing: border-box; padding: ${pagePadding(f, noNavbar)}; color: ${pal.text}; font-family: var(--ha-font-family-body, Roboto, Noto, sans-serif); -webkit-user-select: none; user-select: none; }`,
+    `.page { height: 100%; display: flex; flex-direction: column; gap: ${gap}; }`,
+    `button { all: unset; position: relative; overflow: hidden; box-sizing: border-box; min-width: 0; min-height: ${vh(f.touch)}; display: flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; cursor: pointer; border-radius: ${BLOCK_RADIUS}; font-weight: 600; ${size(f.read)} ${fill(pal.accent, ink)} touch-action: manipulation; -webkit-tap-highlight-color: transparent; }`,
+    `button.second { ${fill(pal.accent2, ink2)} }`,
+    "button:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; }",
+    "button:disabled { cursor: default; }",
+    "button:disabled span { opacity: 0.6; }",
+    ...pressedCss("button", ink, "button:active:enabled"),
+    `button.second::after { background: ${ink2} !important; }`,
+    // nothing running: the quick-start buttons fill the page
+    `.idle { flex: 1; display: grid; grid-auto-rows: 1fr; gap: ${gap}; }`,
+    `.idle button { ${size(f.timer)} }`,
+    ".idle button.second { grid-column: 1 / -1; }",
+    `.bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
+    // the timers share what is left of the height
+    `.timers { flex: 1; min-height: 0; display: grid; grid-auto-rows: 1fr; gap: ${gap}; }`,
+    `.timer { position: relative; overflow: hidden; box-sizing: border-box; min-width: 0; min-height: 0; padding: ${pad}; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: ${vh(f.gap)}; }`,
+    `.info { min-width: 0; ${size(f.read)} line-height: ${small ? 1.05 : 1.25}; }`,
+    ".info div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+    ".info .name { font-weight: 600; }",
+    ".count { font-weight: 500; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }",
+    `.actions { display: flex; flex-direction: ${small ? "column" : "row"}; gap: ${inner}; }`,
+    `.actions button { padding: 0 ${vh(f.gap)}; min-width: ${vh(f.read * 4.6)}; ${small ? "" : `height: ${vh(Math.max(11, f.touch))};`} }`,
+    `.track { position: absolute; left: 0; right: 0; bottom: 0; height: ${vh(1.5)}; background: ${pal.track}; }`,
+    `.fill { height: 100%; background: ${pal.mark || pal.accent}; }`,
+    // small screen, an hour or more: the name, length and state on one line above the countdown, which needs the width
+    ...(small ? [
+      ".timers:not(.one) .long { grid-template-columns: 1fr auto; row-gap: 0; align-content: center; }",
+      ".timers:not(.one) .long .info { display: flex; gap: 0.35em; }",
+      ".timers:not(.one) .long .state { flex: none; }",
+      ".timers:not(.one) .long .count { grid-area: 2 / 1; }",
+      ".timers:not(.one) .long .actions { grid-area: 1 / 2 / 3 / 3; }",
+    ] : []),
+    // a timer alone on the page: one under the other, with the largest countdown
+    ".one .timer { grid-template-columns: 1fr; justify-items: stretch; align-content: space-between; }",
+    ".one .info { display: flex; gap: 1em; line-height: 1.2; }",
+    ".one .info .state { margin-left: auto; }",
+    ".one .count { text-align: center; }",
+    ".one .done { align-content: space-evenly; }",
+    ".one .done .info { justify-content: center; }",
+    ".one .done .state { display: none; }",
+    `.one .actions { flex-direction: row; }`,
+    ".one .actions button { flex: 1; }",
+    `.timer.done { ${fill(pal.accent, ink)} }`,
+    ".timer.unavailable .count { opacity: 0.4; }",
+    // a length of your own
+    `.pick { flex: 1; display: grid; grid-template-rows: auto 1fr 1fr; gap: ${gap}; }`,
+    `.pick .total { ${size(f.glance)} font-weight: 500; line-height: 1.1; text-align: center; font-variant-numeric: tabular-nums; }`,
+    `.pick .line { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${gap}; }`,
+    `.pick button { ${size(Math.max(f.read, f.timer * 0.75))} }`,
+  ].join("\n");
+};
+
+class SharedDisplayTimerCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._ends = {}; // the last known end of each timer seen running, so its end can be told from an old one (Home Assistant reports that again after a restart)
+    this._done = {}; // when each timer ended, for "Time's up"
+    this._picked = null; // the length being put together with Custom, in seconds
+  }
+
+  setConfig(config) {
+    if (!Array.isArray(config?.entities) || !config.entities.length) throw new Error("No timer helpers are set");
+    this._config = config;
+    this._form = formOf(config.device);
+    const pal = { ...DEFAULT_PALETTE, ...config.palette };
+    this.shadowRoot.textContent = "";
+    this._el("style", "", timerCardCss(pal, this._form, config.no_navbar), this.shadowRoot);
+    this._page = this._el("div", "page", "", this.shadowRoot);
+    this._drawn = "";
+    this._update();
+  }
+
+  set hass(hass) {
+    const before = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    if (before && before.connected === hass.connected && this._config.entities.every((x) => before.states[x.entity] === hass.states[x.entity])) return;
+    this._watch();
+    this._update();
+  }
+
+  connectedCallback() { this._update(); }
+  disconnectedCallback() { clearTimeout(this._tick); clearTimeout(this._idle); this._picked = null; }
+  getCardSize() { return 12; }
+
+  // Notices a timer that ends while it is being watched, and forgets one that was cancelled.
+  _watch() {
+    for (const { entity } of this._config.entities) {
+      const s = this._hass.states[entity], a = s?.attributes || {};
+      if (this._starting === entity && s?.state === "active") this._starting = "";
+      if (s?.state === "active") { this._ends[entity] = a.finishes_at; delete this._done[entity]; }
+      else if (s?.state === "paused") delete this._done[entity];
+      else if (s?.state === "idle") {
+        if (this._ends[entity] && a.last_transition === "finished") this._done[entity] = Date.now();
+        delete this._ends[entity];
+      }
+    }
+  }
+
+  _rows(now) {
+    return this._config.entities.map(({ entity, name }) => {
+      const s = this._hass.states[entity];
+      if (this._done[entity] && now - this._done[entity] >= DONE_MS) delete this._done[entity];
+      return { entity, state: s, name: name || s?.attributes?.friendly_name || entity, kind: timerKind(s, this._done[entity]) };
+    });
+  }
+
+  // Draws the page again when something other than the time changed, and then once a second only writes the time.
+  _update() {
+    clearTimeout(this._tick);
+    if (!this._hass || !this._config || !this.isConnected) return;
+    const now = Date.now(), rows = this._rows(now), shown = rows.filter((r) => r.kind !== "idle"), free = !!freeTimer(rows);
+    const online = this._hass.connected !== false;
+    if (!free) this._picked = null;
+    const drawn = JSON.stringify([online, free, this._picked, shown.map((r) => [r.entity, r.name, r.kind, r.state?.attributes?.duration])]);
+    if (drawn !== this._drawn) {
+      this._drawn = drawn;
+      this._live = [];
+      this._page.textContent = "";
+      if (this._picked !== null) this._drawPicker(online);
+      else {
+        if (free) this._drawStart(online, shown.length);
+        if (shown.length) this._drawTimers(shown, online);
+      }
+    }
+    for (const write of this._live) write(now);
+    if (shown.some((r) => r.kind === "running" || r.kind === "done")) this._tick = setTimeout(() => this._update(), 1005 - (now % 1000));
+  }
+
+  _drawStart(online, busy) {
+    const f = this._form, all = presetSeconds(this._config.presets);
+    const lengths = busy ? all.slice(0, f.timers.buttons - 1) : all;
+    const box = this._el("div", busy ? "bar" : "idle", "", this._page);
+    if (!busy) box.style.gridTemplateColumns = `repeat(${lengths.length > 6 ? 3 : 2}, 1fr)`;
+    for (const n of lengths) this._button(box, lengthText(n), "", online, () => this._start(n));
+    this._button(box, "Custom", "second", online, () => this._pick(0));
+  }
+
+  _drawTimers(shown, online) {
+    const sizes = this._form.timers.count, count = sizes[Math.min(shown.length, sizes.length) - 1];
+    const box = this._el("div", "timers" + (shown.length === 1 ? " one" : ""), "", this._page);
+    for (const r of shown) {
+      const row = this._el("div", "timer " + r.kind, "", box);
+      const info = this._el("div", "info", "", row);
+      this._el("div", "name", r.name, info);
+      const length = hmsSeconds(r.state?.attributes?.duration), ticking = r.kind === "running" || r.kind === "paused";
+      if (ticking) this._el("div", "length", lengthText(length), info);
+      this._el("div", "state", { running: "Running", paused: "Paused", unavailable: "Unavailable", done: "" }[r.kind], info);
+      const time = this._el("div", "count", r.kind === "done" ? "Time's up" : "-:--", row);
+      // beside the name and the buttons, words and lengths of an hour or more need smaller characters, but never below `glance`
+      const long = r.kind === "done" ? 0.75 : { 7: 0.83, 8: 0.72 }[timerText(length).length] || 1;
+      time.style.fontSize = vh(shown.length === 1 ? count : Math.max(this._form.glance, count * long));
+      if (ticking && length >= 3600) row.classList.add("long");
+      if (!ticking) continue;
+      const actions = this._el("div", "actions", "", row);
+      const act = (label, service, cls) => this._button(actions, label, cls, online, () => this._call(service, r.entity)).setAttribute("aria-label", `${label} ${r.name}`);
+      if (r.kind === "running") act("Pause", "pause", "");
+      else act("Resume", "start", "");
+      act("Cancel", "cancel", "second");
+      const fill = this._el("div", "fill", "", this._el("div", "track", "", row));
+      this._live.push((now) => {
+        const left = timerLeft(this._hass.states[r.entity], now);
+        time.textContent = timerText(left);
+        fill.style.width = `${length ? (100 * left) / length : 0}%`;
+      });
+    }
+  }
+
+  _drawPicker(online) {
+    const box = this._el("div", "pick", "", this._page), total = this._picked;
+    this._el("div", "total", timerText(total), box);
+    const add = this._el("div", "line", "", box);
+    for (const n of [60, 300, 600, 3600]) this._button(add, "+" + lengthText(n), "", total + n <= MAX_TIMER, () => this._pick(total + n));
+    const line = this._el("div", "line", "", box);
+    this._button(line, "Reset", "second", total > 0, () => this._pick(0));
+    this._button(line, "Cancel", "second", true, () => this._pick(null));
+    this._button(line, "Start", "", online && total > 0, () => { this._start(total); this._pick(null); });
+  }
+
+  // Left open, the picker would hide the running timers, so it closes by itself after a minute.
+  _pick(seconds) {
+    clearTimeout(this._idle);
+    this._picked = seconds;
+    if (seconds !== null) this._idle = setTimeout(() => this._pick(null), 60000);
+    this._update();
+  }
+
+  // A second tap before Home Assistant has confirmed the first would start a second timer, so it is ignored.
+  _start(seconds) {
+    const now = Date.now();
+    if (this._starting && now < this._startingUntil) return;
+    const entity = freeTimer(this._rows(now));
+    if (!entity) return;
+    this._starting = entity;
+    this._startingUntil = now + WAIT_MS;
+    this._call("start", entity, { duration: seconds });
+  }
+
+  // Home Assistant shows its own message when an action fails.
+  async _call(service, entity_id, data = {}) {
+    try {
+      await this._hass.callService("timer", service, data, { entity_id });
+    } catch (e) {
+      this._starting = "";
+      console.warn(`Shared Display: timer.${service} failed`, e);
+    }
+  }
+
+  _el(tag, cls, text, parent) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    parent.append(n);
+    return n;
+  }
+
+  _button(parent, label, cls, enabled, run) {
+    const b = this._el("button", cls, "", parent);
+    b.type = "button";
+    b.disabled = !enabled;
+    this._el("span", "", label, b);
+    b.addEventListener("click", run);
+    return b;
+  }
+}
+customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 
 function setupView() {
   return {

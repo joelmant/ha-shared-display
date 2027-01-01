@@ -1981,7 +1981,7 @@ const timerCss = (palette, f, noNavbar) => {
   const picker = (sel) => [
     `${sel} { display: grid !important; grid-template-columns: 1fr 1fr !important; column-gap: ${vh(f.edge)} !important; row-gap: ${gap} !important; align-items: center !important; margin-top: ${inner} !important; }`,
     `${sel} .duration-entry { grid-column: 1 !important; grid-row: 1 / span 2 !important; }`,
-    `${sel} input.text-input { grid-column: 2 !important; grid-row: 1 !important; align-self: end !important; width: 100% !important; box-sizing: border-box !important; ${text(4)} height: ${vh(Math.max(11, f.touch))} !important; background: ${pal.track} !important; color: ${pal.text} !important; border: none !important; }`,
+    `${sel} input.text-input { grid-column: 2 !important; grid-row: 1 !important; align-self: end !important; width: 100% !important; box-sizing: border-box !important; ${text(4)} height: ${vh(Math.max(11, f.touch))} !important; background: ${panelBg(pal)} !important; color: ${pal.text} !important; border: none !important; }`,
     `${sel} .picker-actions { grid-column: 2 !important; grid-row: 2 !important; align-self: start !important; display: flex !important; gap: ${inner} !important; margin: 0 !important; }`,
     `${sel} .btn { background: ${pal.accent} !important; color: ${pal.ink} !important; border: none !important; }`,
     `${sel} .btn.btn-ghost { background: ${pal.accent2} !important;${pal.light || ink2 !== pal.ink ? ` color: ${ink2} !important;` : ""} }`,

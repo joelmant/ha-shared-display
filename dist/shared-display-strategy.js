@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, lines: 2, button: 13 }, // the Music page: the cover, the track's title (and its lines), and play/pause
+    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3 }, // the Music page: the cover, the track's title (and its lines), play/pause, and the speakers shown at a time
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, lines: 1, button: 15 },
+    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2 },
   },
 };
 
@@ -131,7 +131,7 @@ const DEFAULT_CONFIG = {
   time_format: "auto", // the clock: "auto" (follows the Home Assistant user's profile), "12" or "24"
   page_order: [], // the order of the pages in the navbar, the wizard and when swiping; pages missing from it follow in the default order
   dashboard_path: "",
-  displays: [], // settings of single displays, by who is signed in: { user (id or display name), name, device, custom_background, start_page (view path) }; an empty one uses the dashboard's
+  displays: [], // settings of single displays, by who is signed in: { user (id or display name), name, device, custom_background, start_page (view path), music (entity, players_from, area, players) }; an empty one uses the dashboard's
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
   header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
   header_users: "", // with header "hidden": display names of the users who still see it, comma separated
@@ -147,7 +147,9 @@ const DEFAULT_CONFIG = {
     // entities: the timer helpers, each { entity, name }; entity: the first of them, which is the only one v0.7.0 and older know;
     // alert_player: the media player that Stop on "Time's up" also stops
     timer: { enabled: false, source: "dashboard", entity: "", entities: [], alert_player: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
-    music: { enabled: false, entity: "" }, // entity: the Music Assistant player (or group player) the page controls
+    // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
+    // name }), area (the Music Assistant players in that area) or all.
+    music: { enabled: false, entity: "", players_from: "list", area: "", players: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -328,7 +330,15 @@ export function normaliseConfig(raw) {
   const listed = raw?.pages?.timer?.entities;
   t.entities = (Array.isArray(listed) ? listed : t.entity ? [t.entity] : []).map((x) => (typeof x === "string" ? { entity: x } : { ...x })).filter((x) => "entity" in x);
   mirrorTimer(t);
+  cleanMusic(cfg.pages.music, "list");
+  for (const d of cfg.displays) if (d.music !== undefined) cleanMusic((d.music = isObj(d.music) ? d.music : {}), "");
   return cfg;
+}
+
+const PLAYERS_FROM = { list: "Players I choose", area: "All players in an area", all: "All Music Assistant players" };
+function cleanMusic(m, from) {
+  if (!Object.hasOwn(PLAYERS_FROM, m.players_from)) m.players_from = from;
+  m.players = (Array.isArray(m.players) ? m.players : []).map((x) => (typeof x === "string" ? { entity: x } : x)).filter(isObj);
 }
 
 // Keeps `entity` the first timer helper, so going back to v0.7.0 still finds it. An entity of another kind is left alone: it was written by
@@ -358,6 +368,11 @@ export function forDisplay(cfg, hass) {
   if (Object.hasOwn(DEVICES, own.device)) out.device = own.device;
   const picture = String(own.custom_background || "").trim();
   if (picture) Object.assign(out, { background: "custom", custom_background: picture });
+  const m = own.music;
+  if (m) {
+    const { players_from, area, players } = m.players_from ? m : cfg.pages.music;
+    out.pages = { ...cfg.pages, music: { ...cfg.pages.music, entity: m.entity || cfg.pages.music.entity, players_from, area, players } };
+  }
   return out;
 }
 
@@ -2425,13 +2440,16 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
 function musicView(cfg, base) {
-  const card = { type: "custom:shared-display-music-card", entity: cfg.pages.music.entity, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
+  const { entity, players_from, area, players } = cfg.pages.music;
+  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   return fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
 }
 
-const MUSIC_WAIT_MS = 15000; // how long a player may take to start: a speaker that was off needs about 6 seconds
+const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: a speaker that was off needs about 6 seconds
+const SAID_MS = 10000; // how long "Couldn't add" stays
 const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
+const NOT_DONE = { wide: ["Couldn't add", "Couldn't remove"], small: ["Failed", "Failed"] }; // on a small screen, beside the button that says which
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
 // What a player is doing: a key of MUSIC_WORDS.
@@ -2446,6 +2464,23 @@ export const musicArt = (state) => {
 export const volumeStep = (level, up) => {
   const n = level * 20;
   return Math.min(20, Math.max(0, up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1)) / 20;
+};
+
+const CAN = { pause: 1, volume: 4, previous: 16, next: 32, play: 16384, group: 524288 }; // what a player says it can do
+
+// The players to choose from, as { entity, name }. An area or "all" is read from Home Assistant each time, with unavailable players last.
+export const musicPlayers = (music, hass) => {
+  const named = (entity, name) => ({ entity, name: name || hass?.states?.[entity]?.attributes?.friendly_name || entity });
+  if (!["area", "all"].includes(music.players_from))
+    return (music.players || []).filter((x, i, all) => isPlayer(x.entity) && all.findIndex((y) => y.entity === x.entity) === i).map((x) => named(x.entity, x.name));
+  if (music.players_from === "area" && !music.area) return [];
+  const gone = (x) => musicKind(hass.states[x.entity]) === "unavailable";
+  return Object.entries(hass?.entities || {})
+    .filter(([id, e]) => e.platform === "music_assistant" && isPlayer(id) && !e.hidden && hass.states?.[id])
+    .filter(([, e]) => music.players_from === "all" || (e.area_id || hass.devices?.[e.device_id]?.area_id) === music.area)
+    .map(([id]) => named(id))
+    .filter((x) => (hass.states[x.entity].attributes.supported_features ?? CAN.play) & CAN.play)
+    .sort((a, b) => gone(a) - gone(b) || a.name.localeCompare(b.name));
 };
 
 const musicCardCss = (pal, f, noNavbar) => {
@@ -2465,6 +2500,32 @@ const musicCardCss = (pal, f, noNavbar) => {
     "button span { display: flex; }",
     ".state { flex: none; }",
     ".unavailable .art { opacity: 0.4; }",
+    // with a list of speakers: on a tablet beside what is playing, on a small screen one at a time
+    `.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: ${vh(f.gap)}; }`,
+    ".main.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
+    ".now[hidden], .side[hidden], .tabs[hidden] { display: none; }",
+    `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
+    ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
+    `.split .title { ${size(m.title * 0.85)} }`,
+    `.small .now { padding: ${inner}; }`,
+    `.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
+    `.side { min-height: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
+    `.rows { flex: 1; min-height: 0; display: grid; gap: ${inner}; }`,
+    `.row { min-height: 0; box-sizing: border-box; padding: 1.2vh; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; align-content: center; align-items: center; gap: 1.2vh ${inner}; grid-template-columns: minmax(0, 1fr) auto; }`,
+    `.small .row { grid-template-columns: minmax(0, 1fr) auto auto; }`,
+    `.pick { grid-column: 1 / -1; background: none; color: ${pal.text}; padding: 0 1vh; justify-content: flex-start; text-align: left; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    ".small .pick { grid-column: auto; }",
+    `.pick::after { background: ${pal.text} !important; }`,
+    `.pick > span { width: 100%; align-items: center; gap: ${inner}; }`,
+    `.pick .words { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: ${inner}; }`,
+    ".small .pick .words { flex-direction: column; gap: 0; }",
+    ".pick .name, .pick .what { display: block; }",
+    ".pick .what { flex: none; font-weight: 400; }",
+    `.join { ${f === FORMS.small ? "min-width: 44vh;" : "width: 100%;"} padding: 0 1.5vh; }`,
+    `.level3 { display: grid; grid-template-columns: ${vh(f.touch * 1.2)} ${vh(f.read * 2.7)} ${vh(f.touch * 1.2)}; gap: ${inner}; align-items: center; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    `.turnson { width: ${vh(f.touch * 2.4 + f.read * 2.7 + 2 * f.inner)}; text-align: center; }`,
+    `.note { align-self: center; padding: 0 ${vh(f.pad)}; }`,
+    `.pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: ${inner}; }`,
   ].join("\n");
 };
 
@@ -2475,62 +2536,125 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._form = formOf(config.device);
     this.shadowRoot.textContent = "";
     this._el("style", "", musicCardCss({ ...DEFAULT_PALETTE, ...config.palette }, this._form, config.no_navbar), this.shadowRoot);
-    this._page = this._el("div", "page", "", this.shadowRoot);
-    this._holdFor(this._page);
-    this._drawn = "";
+    const page = this._el("div", "page", "", this.shadowRoot);
+    if (this._small) page.classList.add("small");
+    this._tabs = this._el("div", "tabs", "", page);
+    this._main = this._el("div", "main", "", page);
+    this._now = this._el("div", "now", "", this._main);
+    this._side = this._el("div", "side", "", this._main);
+    this._holdFor(page);
+    this._reset();
     this._update();
   }
 
+  get _small() { return this._form === FORMS.small; }
+
+  // The page always opens on the display's own player.
+  _reset() {
+    clearTimeout(this._tick);
+    clearTimeout(this._hold);
+    this._entity = this._config?.entity;
+    this._tab = "now";
+    this._first = 0; // the first speaker shown
+    this._until = 0;
+    this._failed = false;
+    this._volumes = new Map(); // entity: { level, until }, the volume just chosen
+    this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
+    this._drawn = {};
+  }
+
   set hass(hass) {
-    const before = this._hass, entity = this._config?.entity;
+    const before = this._hass;
     this._hass = hass;
-    if (!entity || (before && before.connected === hass.connected && before.states[entity] === hass.states[entity])) return;
+    if (!this._config) return;
+    const same = (key) => before[key] === hass[key];
+    if (before && same("connected") && same("entities") && same("devices") && this._watched().every((id) => before.states[id] === hass.states[id])) return;
     this._update();
   }
 
   connectedCallback() { this._update(); }
-  disconnectedCallback() { clearTimeout(this._tick); clearTimeout(this._hold); this._until = 0; this._failed = false; this._volume = null; }
+  disconnectedCallback() { this._reset(); }
 
-  get _state() { return this._hass?.states[this._config.entity]; }
+  _stateOf(entity) { return this._hass?.states[entity]; }
+  get _state() { return this._stateOf(this._entity); }
+  _can(entity, what) { return !!((this._stateOf(entity)?.attributes.supported_features || 0) & CAN[what]); }
 
-  // Holding anything but a button opens the player's details.
+  // The display's own player first, then the others it offers. Without others there is no list.
+  _players() {
+    const own = this._config.entity, all = musicPlayers(this._config, this._hass), others = all.filter((x) => x.entity !== own);
+    return others.length ? [all.find((x) => x.entity === own) || { entity: own, name: this._stateOf(own)?.attributes.friendly_name || own }, ...others] : [];
+  }
+  // With "all" or an area, any player can become available, so every one of them counts.
+  _watched() {
+    const c = this._config, ids = c.players_from === "area" || c.players_from === "all" ? Object.keys(this._hass.entities || {}).filter((id) => this._hass.entities[id].platform === "music_assistant") : (c.players || []).map((x) => x.entity);
+    return [c.entity, this._entity, ...ids];
+  }
+
+  // Holding anything but a button opens the details of the speaker under the finger, or of the player the page controls.
   _holdFor(box) {
     const stop = () => clearTimeout(this._hold);
     box.addEventListener("pointerdown", (ev) => {
       stop();
-      if (ev.target.closest("button:enabled")) return;
-      this._hold = setTimeout(() => this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: this._config.entity } })), HOLD_MS);
+      if (ev.target.closest("button:enabled:not(.pick)")) return;
+      const entityId = ev.target.closest(".row")?.dataset.entity || this._entity;
+      this._held = false;
+      this._hold = setTimeout(() => { this._held = true; this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId } })); }, HOLD_MS);
     });
     for (const type of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(type, stop);
     box.addEventListener("contextmenu", (ev) => ev.preventDefault());
   }
 
-  // Draws the page again when something other than the volume changed; the volume is only written.
+  // Draws a part of the page again when something other than a volume changed in it; volumes are only written.
   _update() {
     clearTimeout(this._tick);
     if (!this._hass || !this._config || !this.isConnected) return;
-    const now = Date.now(), s = this._state, a = s?.attributes || {}, real = musicKind(s);
+    const now = Date.now(), players = this._players(), ids = [this._config.entity, ...players.map((x) => x.entity)];
+    if (!ids.includes(this._entity)) this._control(this._config.entity, false); // no longer offered
+    const s = this._state, a = s?.attributes || {}, real = musicKind(s);
     if (real === "playing" || real === "unavailable") { this._until = 0; this._failed = false; }
     else if (this._until && now >= this._until) { this._until = 0; this._failed = true; }
-    if (this._volume && now >= this._volume.until) this._volume = null;
+    for (const [id, v] of this._volumes) if (now >= v.until) this._volumes.delete(id);
+    for (const [id, c] of this._changes) {
+      if (this._members().includes(id) === c.add || (c.failed && now >= c.until)) this._changes.delete(id);
+      else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
+    }
+    const online = this._hass.connected !== false, tab = players.length ? this._tab : "now";
+    this._part("tabs", this._tabs, { show: this._small && players.length > 0, tab }, (v) => this._drawTabs(v));
+    this._main.classList.toggle("split", players.length > 0 && !this._small);
+    this._now.hidden = this._small && tab !== "now";
+    this._side.hidden = !players.length || (this._small && tab === "now");
+
     const kind = this._until ? "starting" : real;
     // an idle player still reports its last track, which is not what is playing
     const current = ["playing", "paused", "starting"].includes(real) || (this._until && a.media_title);
-    const view = {
-      kind, online: this._hass.connected !== false, failed: !!this._failed, name: a.friendly_name || this._config.entity,
+    this._part("now", this._now, {
+      kind, online, failed: this._failed, empty: this._empty(this._entity), whole: this._wholeGroup(),
+      name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number",
-    };
-    const drawn = JSON.stringify(view);
-    if (drawn !== this._drawn) { this._drawn = drawn; this._draw(view); }
-    this._writeVolume();
-    const next = [this._until, this._volume?.until].filter(Boolean);
+    }, (v) => this._drawNow(v));
+    if (!this._side.hidden) this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
+    this._writeVolumes();
+    const next = [this._until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
-  _draw(v) {
-    this._page.textContent = "";
-    const box = this._el("div", `now ${v.kind}`, "", this._page), art = this._el("div", "art", "", box), info = this._el("div", "info", "", box);
+  _part(key, box, view, draw) {
+    const drawn = JSON.stringify(view);
+    if (drawn === this._drawn[key]) return;
+    this._drawn[key] = drawn;
+    box.textContent = "";
+    draw(view);
+  }
+
+  _drawTabs(v) {
+    this._tabs.hidden = !v.show;
+    if (v.show) for (const [tab, label] of [["now", "Now playing"], ["speakers", "Speakers"]]) this._button(this._tabs, label, tab === v.tab ? "" : "second", true, () => { this._tab = tab; this._update(); }).setAttribute("aria-pressed", tab === v.tab);
+  }
+
+  _drawNow(v) {
+    const box = this._now, art = this._el("div", "art", "", box), info = this._el("div", "info", "", box);
+    box.className = `now ${v.kind}`;
     const noArt = () => { art.textContent = ""; this._icon(art, "mdi:music"); };
     if (v.art) {
       const img = this._el("img", "", "", art);
@@ -2542,46 +2666,127 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("span", "name", v.name, who);
     this._el("span", "state", ` · ${MUSIC_WORDS[v.kind]}`, who);
     if (v.kind !== "unavailable") {
-      this._el("div", "title", v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
-      if (v.artist) this._el("div", "artist", v.artist, info);
+      this._el("div", "title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
+      if (v.artist && !(v.whole && this._small)) this._el("div", "artist", v.artist, info);
+      if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
+    const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
     const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off";
     const controls = this._el("div", "controls", "", info);
-    this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && !!(v.can & 16), () => this._call("media_player", "media_previous_track", this._config.entity));
-    const playing = v.kind === "playing", stops = !(v.can & 1);
-    if (playing) this._iconButton(controls, stops ? "mdi:stop" : "mdi:pause", stops ? "Stop" : "Pause", "", ready, () => this._call("media_player", stops ? "media_stop" : "media_pause", this._config.entity));
-    else this._iconButton(controls, "mdi:play", "Play", "", ready && v.kind !== "starting" && !!(v.can & 16384), () => this._play());
-    this._iconButton(controls, "mdi:skip-next", "Next", "second", on && !!(v.can & 32), () => this._call("media_player", "media_next_track", this._config.entity));
-    this._level = null;
-    if (!v.volume || !(v.can & 4)) return;
-    const volume = this._el("div", "volume", "", info);
-    this._iconButton(volume, "mdi:volume-minus", "Volume down", "second", ready, () => this._setVolume(false));
-    this._level = this._el("div", "level", "", volume);
-    this._iconButton(volume, "mdi:volume-plus", "Volume up", "second", ready, () => this._setVolume(true));
+    this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
+    if (v.kind === "playing") {
+      const stops = !can("pause");
+      this._iconButton(controls, stops ? "mdi:stop" : "mdi:pause", stops ? "Stop" : "Pause", "", ready, run(stops ? "media_stop" : "media_pause"));
+    } else this._iconButton(controls, "mdi:play", "Play", "", ready && !v.empty && v.kind !== "starting" && can("play"), () => this._play());
+    this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
+    if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
   }
 
-  _writeVolume() {
-    const a = this._state?.attributes || {};
-    if (this._level) this._level.textContent = a.is_volume_muted && !this._volume ? "Muted" : `Volume ${Math.round(100 * (this._volume?.level ?? a.volume_level))}%`;
+  _volumeButtons(box, entity, ready, word) {
+    this._iconButton(box, "mdi:volume-minus", "Volume down", "second", ready, () => this._setVolume(entity, false));
+    const level = this._el("div", "level", "", box);
+    level.dataset.volume = entity;
+    level.dataset.word = word;
+    this._iconButton(box, "mdi:volume-plus", "Volume up", "second", ready, () => this._setVolume(entity, true));
+  }
+
+  _writeVolumes() {
+    for (const box of this._main.querySelectorAll("[data-volume]")) {
+      const id = box.dataset.volume, a = this._stateOf(id)?.attributes || {}, chosen = this._volumes.get(id);
+      box.textContent = a.is_volume_muted && !chosen ? "Muted" : `${box.dataset.word}${Math.round(100 * (chosen?.level ?? a.volume_level ?? 0))}%`;
+    }
   }
 
   // Music Assistant can take several seconds to start, so the page says so and ignores more taps until then.
   async _play() {
     if (this._until) return;
-    this._until = Date.now() + MUSIC_WAIT_MS;
+    const entity = this._entity, until = (this._until = Date.now() + MUSIC_WAIT_MS);
     this._failed = false;
     this._update();
-    if (!(await this._call("media_player", "media_play", this._config.entity))) { this._until = 0; this._update(); }
+    if (!(await this._call("media_player", "media_play", entity)) && this._until === until) { this._until = 0; this._update(); }
   }
 
   // Quick taps add up: each one counts from the volume just chosen, not from the one the player last reported.
-  async _setVolume(up) {
-    const a = this._state?.attributes || {}, entity = this._config.entity;
-    const chosen = { level: volumeStep(this._volume?.level ?? a.volume_level, up), until: Date.now() + VOLUME_MS };
-    this._volume = chosen;
+  async _setVolume(entity, up) {
+    const a = this._stateOf(entity)?.attributes || {};
+    const chosen = { level: volumeStep(this._volumes.get(entity)?.level ?? a.volume_level, up), until: Date.now() + VOLUME_MS };
+    this._volumes.set(entity, chosen);
     this._update();
     if (up && a.is_volume_muted) this._call("media_player", "volume_mute", entity, { is_volume_muted: false });
-    if (!(await this._call("media_player", "volume_set", entity, { volume_level: chosen.level })) && this._volume === chosen) { this._volume = null; this._update(); }
+    if (!(await this._call("media_player", "volume_set", entity, { volume_level: chosen.level })) && this._volumes.get(entity) === chosen) { this._volumes.delete(entity); this._update(); }
+  }
+
+  /* -- Speakers. They are added to and removed from the display's own player, whichever player the page controls at the moment. -- */
+
+  _members() {
+    const list = this._stateOf(this._config.entity)?.attributes.group_members;
+    return Array.isArray(list) ? list.filter((id) => id !== this._config.entity) : [];
+  }
+  _isGroup(entity) { return this._stateOf(entity)?.attributes.mass_player_type === "group"; }
+  _empty(entity) {
+    return this._isGroup(entity) && this._stateOf(entity).attributes.group_members?.length === 0 && musicKind(this._stateOf(entity)) !== "unavailable";
+  }
+  // While a group plays, play, pause and skip on one of its members act on all of it. Only then does a member list the others.
+  _wholeGroup() { return !this._isGroup(this._entity) && (this._state?.attributes.group_members?.length || 0) > 1; }
+
+  _control(entity, draw = true) {
+    this._entity = entity;
+    this._until = 0;
+    this._failed = false;
+    if (draw) this._update();
+  }
+
+  _speakers(players, online) {
+    const own = this._config.entity, size = this._form.music.rows, members = this._members();
+    const items = players.map(({ entity, name }) => {
+      const s = this._stateOf(entity), kind = musicKind(s), change = this._changes.get(entity), inGroup = members.includes(entity);
+      return {
+        entity, name, kind, inGroup, picked: entity === this._entity, busy: !!change && !change.failed, add: change?.add, failed: !!change?.failed,
+        joins: entity !== own && !this._isGroup(entity) && this._can(own, "group") && (inGroup || kind !== "unavailable"),
+        volume: typeof s?.attributes.volume_level === "number" && this._can(entity, "volume") && kind !== "unavailable",
+      };
+    });
+    const pages = items.length > size;
+    if (this._can(own, "group")) items.push({ note: true });
+    const last = Math.floor((items.length - 1) / size) * size;
+    this._first = pages ? Math.min(this._first, last) : 0;
+    return { online, pages, size, first: this._first, last, items: pages ? items.slice(this._first, this._first + size) : items };
+  }
+
+  _drawSpeakers(v) {
+    const rows = this._el("div", "rows", "", this._side);
+    rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))${v.pages ? "" : " auto"}`;
+    for (const x of v.items) {
+      if (x.note) { this._el("div", "note", "Changes last until Music Assistant restarts or the group is saved.", rows).style.gridRow = v.pages ? "" : v.size + 1; continue; }
+      const row = this._el("div", "row", "", rows), ready = v.online && x.kind !== "unavailable";
+      row.dataset.entity = x.entity;
+      const pick = this._button(row, "", "pick", ready, () => { if (!this._held) this._control(x.entity); });
+      pick.setAttribute("aria-label", `Control ${x.name}`);
+      pick.setAttribute("aria-pressed", x.picked);
+      this._icon(pick.firstChild, x.picked ? "mdi:radiobox-marked" : "mdi:radiobox-blank");
+      const words = this._el("span", "words", "", pick.firstChild);
+      this._el("span", "name", x.name, words);
+      this._el("span", "what", x.failed ? NOT_DONE[this._small ? "small" : "wide"][x.add ? 0 : 1] : MUSIC_WORDS[x.kind], words);
+      if (x.joins) this._button(row, x.busy ? (x.add ? "Adding…" : "Removing…") : x.inGroup ? "Remove" : "Add", x.inGroup ? "join second" : "join", v.online && !x.busy, () => this._join(x.entity, !x.inGroup)).style.gridColumn = this._small ? 2 : 1;
+      if (x.volume) { const box = this._el("div", "level3", "", row); box.style.gridColumn = this._small ? 3 : 2; this._volumeButtons(box, x.entity, ready, ""); }
+      else if (x.joins && x.kind === "off") this._el("div", "turnson", "Adding turns it on", row);
+    }
+    if (!v.pages) return;
+    const pager = this._el("div", "pager", "", this._side), go = (by) => () => { this._first += by; this._update(); };
+    this._button(pager, "Back", "second", v.first > 0, go(-v.size));
+    this._el("div", "", `${v.first / v.size + 1} of ${v.last / v.size + 1}`, pager);
+    this._button(pager, "Next", "second", v.first < v.last, go(v.size));
+  }
+
+  // Music Assistant says "done" even when it skipped a speaker, so only the group's own list tells (see _update). A speaker is removed by
+  // asking the speaker itself: the same request to the group would end the music for everyone.
+  async _join(entity, add) {
+    if (entity === this._config.entity || (this._changes.has(entity) && !this._changes.get(entity).failed)) return;
+    const change = { add, until: Date.now() + MUSIC_WAIT_MS, failed: false };
+    this._changes.set(entity, change);
+    this._update();
+    const done = add ? await this._call("media_player", "join", this._config.entity, { group_members: [entity] }) : await this._call("media_player", "unjoin", entity);
+    if (!done && this._changes.get(entity) === change) { Object.assign(change, { failed: true, until: Date.now() + SAID_MS }); this._update(); }
   }
 }
 customElements.define("shared-display-music-card", SharedDisplayMusicCard);
@@ -3032,6 +3237,10 @@ class SharedDisplayEditor extends HTMLElement {
       if (new Set(ids).size < ids.length) return "Each timer helper can only be listed once.";
     }
     if (id === "music" && !isPlayer(c.pages.music.entity)) return "Choose a player.";
+    for (const m of id === "music" ? [c.pages.music] : id === "displays" && c.pages.music.enabled ? c.displays.map((d) => d.music || {}) : []) {
+      if (m.players_from === "area" && !m.area) return "Choose the area with the players.";
+      if (m.players_from === "list" && m.players.some((x) => !isPlayer(x.entity))) return "Choose a player in each row, or remove it.";
+    }
     if (id === "shopping" && !c.pages.shopping.entity) return "Choose a list.";
     return "";
   }
@@ -3366,6 +3575,7 @@ class SharedDisplayEditor extends HTMLElement {
         }));
       this._picturePicker(box, d.custom_background, (id) => this._change(() => (d.custom_background = id), true));
       this._form(box, [{ name: "custom_background", selector: { text: {} } }], { custom_background: d.custom_background || "" }, (v) => this._change(() => (d.custom_background = String(v.custom_background || "").trim())));
+      if (c.pages.music.enabled) this._musicFields(box, d.music || { entity: "", players_from: "", area: "", players: [] }, d);
       this._button(box, "Remove", () => this._change((cfg) => cfg.displays.splice(i, 1), true), "btn small");
     });
     this._button(body, "Add a display", () => this._change((cfg) => cfg.displays.push({ user: "", name: "", device: "", custom_background: "", start_page: "" }), true), "btn small");
@@ -3735,13 +3945,38 @@ class SharedDisplayEditor extends HTMLElement {
   }
 
   _step_music(body) {
+    const m = this._config.pages.music;
+    this._musicFields(body, m);
+    this._el("p", "note", "The player is one speaker, or a group player from Music Assistant. The page always opens on it. Any other players you offer are listed beside it, to control them instead or, if Music Assistant allows it, to add them to the player and remove them.", body);
+    this._el("p", "note", "Added or removed speakers last until Music Assistant restarts or the group's settings are saved. Adding a speaker that is off turns it on, and perhaps the TV it belongs to. For a group player, turn on \"Enable dynamic members\" in Music Assistant.", body);
+  }
+
+  // The player and the others to offer, for the dashboard or for one display (where a blank one means the dashboard's).
+  _musicFields(body, m, display) {
+    const blank = !!display;
+    const player = { entity: { filter: { integration: "music_assistant", domain: "media_player" } } }, text = blank ? " on this display" : "";
     this._form(
       body,
-      [{ name: "entity", label: "Player", selector: { entity: { filter: { integration: "music_assistant", domain: "media_player" } } } }],
-      this._config.pages.music,
-      (v) => this._change((c) => (c.pages.music.entity = v.entity || ""))
+      [
+        { name: "entity", label: blank ? "Music player on this display" : "Player", selector: player },
+        { name: "players_from", label: `Other players to offer${text}`, selector: { select: { mode: "dropdown", options: Object.entries(PLAYERS_FROM).map(([value, label]) => ({ value, label })) } } },
+        ...(m.players_from === "area" ? [{ name: "area", label: "Area", required: true, selector: { area: { entity: player.entity.filter } } }] : []),
+      ],
+      { entity: m.entity || undefined, players_from: m.players_from || undefined, area: m.area || undefined },
+      (v) => {
+        const from = v.players_from || (blank ? "" : "list");
+        if (display) display.music = m; // only written once something is chosen
+        this._change(() => Object.assign(m, { entity: v.entity || "", players_from: from, area: (v.players_from === "area" ? v.area : m.area) || "" }), from !== m.players_from || (v.area || "") !== (m.area || ""));
+      }
     );
-    this._el("p", "note", "One speaker, or a group player from Music Assistant. The page shows what is playing, with play, skip and volume buttons.", body);
+    if (m.players_from === "list") this._list(body, m.players, [{ name: "entity", label: "Player", selector: player }, { name: "name", label: "Name on the display (optional)", selector: { text: {} } }], "Add a player", { entity: "", name: "" });
+    else if (m.players_from && this._hass) {
+      const names = (from) => musicPlayers({ ...m, players_from: from }, this._hass), now = names(m.players_from);
+      this._el("p", "note", now.length ? `Now: ${now.map((x) => x.name).join(", ")}.` : "No players found.", body);
+      const areaOf = (id) => { const e = this._hass.entities[id]; return e.area_id || this._hass.devices?.[e.device_id]?.area_id; };
+      const none = m.players_from === "area" ? names("all").filter((x) => !areaOf(x.entity)) : [];
+      if (none.length) this._el("p", "note", `Not in any area: ${none.map((x) => x.name).join(", ")}.`, body);
+    }
   }
 
   _step_shopping(body) {

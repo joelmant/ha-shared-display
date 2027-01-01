@@ -40,6 +40,7 @@ const FORMS = {
     weather: { days: 5, condition: 13.5, temp: 28, icon: 18, high: 7, low: 5 }, // the Weather page
     calendar: { event: 5, day: 8 },
     timer: 8, // text on the quick-start buttons
+    climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -62,6 +63,7 @@ const FORMS = {
     weather: { days: 4, condition: 13.5, temp: 28, icon: 12, high: 9, low: 9 },
     calendar: { event: 9, day: 13 },
     timer: 9,
+    climate: { width: 150 },
   },
 };
 
@@ -174,7 +176,7 @@ const DEPENDENCIES = [
   { element: "simple-timer-card", name: "Simple Timer Card", repo: "eyalgal/simple-timer-card", pages: ["timer"] },
   { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate"] },
   { element: "mini-graph-card", name: "Mini Graph Card", repo: "kalkih/mini-graph-card", pages: ["homegraph"] },
-  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "weather", "calendar", "timer", "shopping"] },
+  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping"] },
   { element: "calendar-card-pro", name: "Calendar Card Pro", repo: "alexpfau/calendar-card-pro", pages: ["calendar"] },
   { element: "advanced-camera-card", name: "Advanced Camera Card", repo: "dermotduffy/advanced-camera-card", pages: ["baby", "cameras"] },
 ];
@@ -708,10 +710,11 @@ const TILE_OPACITY = 0.6;
 const mixHex = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return x && y ? rgbHex(x.map((v, i) => v + (y[i] - v) * t)) : a; };
 // The slider fill of a thermostat follows its mode: orange when heating, blue when cooling, in tones that match the palette.
 // Bubble Card evaluates the ${...} template in its styles each time the state changes.
+const climateTints = (pal) => ({ heat: mixHex(pal.accent, "#E8782A", 0.5), cool: mixHex(pal.accent2, "#3F86C4", 0.5) });
 const climateFillStyle = (pal) => {
   const fit = (hex) => (pal.light ? solidBg(pal, hex, 3) : hex);
-  const heat = fit(mixHex(pal.accent, "#E8782A", 0.5));
-  const cool = fit(mixHex(pal.accent2, "#3F86C4", 0.5));
+  const heat = fit(climateTints(pal).heat);
+  const cool = fit(climateTints(pal).cool);
   return `.bubble-range-fill { background-color: \${state === "heat" ? "${heat}" : state === "cool" ? "${cool}" : state === "fan_only" || state === "dry" ? "${pal.accent2}" : "${fit(pal.accent)}"} !important; }
 `;
 };
@@ -1427,60 +1430,151 @@ const CLIMATE_HASH = "#climate";
 
 const CLIMATE_MODES = ["heat_cool", "heat", "cool", "fan_only", "off"];
 
-function climatePopup(cfg, hass) {
-  return isSmall(cfg.device) ? climatePopupSmall(cfg, hass) : climatePopupLarge(cfg, hass);
+// The pop-up's own colours: an opaque panel (it lies over the whole page), and the buttons and tints on it, all readable with the text colour.
+// `seen` is for what is drawn in a colour (the dial, the selected mode): moved towards the text colour until it stands out (3:1).
+export function climateColors(pal) {
+  const panel = rgbHex(pal.light ? lightenFor(pal.track, pal.text) : darkenFor(pal.track, pal.text, 0.65));
+  const seen = (hex) => {
+    let k = 0;
+    while (k < 1 && contrastRatio(hexRgb(mixHex(hex, pal.text, k)), hexRgb(panel)) < 3) k += 0.05;
+    return mixHex(hex, pal.text, Math.min(1, k));
+  };
+  const { heat, cool } = climateTints(pal);
+  return {
+    panel,
+    button: solidBg(pal, pal.light ? mixHex(pal.track, pal.accent, 0.25) : pal.track),
+    fill: { heat: solidBg(pal, heat), cool: solidBg(pal, cool) },
+    draw: { heat: seen(heat), cool: seen(cool), other: seen(pal.accent2), on: seen(pal.accent) },
+  };
 }
 
-// Tablet: Home Assistant's own thermostat card (temperature dial, fan dropdown and mode buttons) in a Bubble Card pop-up.
-function climatePopupLarge(cfg, hass) {
+// The pop-up around the controls: panel, header and close button. Bubble Card keeps these styles away from the cards inside the pop-up,
+// but the variables reach them.
+function climatePopup(cfg, hass) {
+  const f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE, c = climateColors(pal);
   const entity = cfg.pages.climate.entity;
   const attrs = hass?.states?.[entity]?.attributes || {};
+  const touch = vh(f.touch), pad = vh(f.pad);
+  const styles = [
+    `.bubble-pop-up { ${inkVars(pal)} --bubble-pop-up-border-radius: ${BLOCK_RADIUS}; --bubble-pop-up-main-background-color: ${c.panel}; --bubble-pop-up-header-overlap: 0px; --bubble-pop-up-bottom-padding: 0px !important; box-shadow: none !important; }`,
+    `.bubble-pop-up-background${OWN} { background: ${c.panel} !important; border: none !important; }`,
+    `.bubble-header-container { padding: ${pad} !important; min-height: 0 !important; align-items: center !important; }`,
+    `.bubble-header { margin: 0 ${vh(f.inner)} 0 0 !important; }`,
+    `.bubble-header .bubble-button-container${OWN} { height: ${touch} !important; background: ${c.button} !important; border: none !important; border-radius: ${PILL} !important; box-shadow: none !important; }`,
+    `.bubble-header .bubble-background { background: transparent !important; }`,
+    `.bubble-header .bubble-icon-container { margin: 0 !important; width: ${touch} !important; height: ${touch} !important; min-width: ${touch} !important; background: transparent !important; }`,
+    `.bubble-header .bubble-icon { --mdc-icon-size: ${vh(f.mediaIcon)} !important; color: ${pal.text} !important; opacity: 1 !important; }`,
+    `.bubble-header .bubble-name { ${tileText(f.read, pal)} }`,
+    `.bubble-header-action-button${OWN} { width: ${touch} !important; height: ${touch} !important; background: ${c.button} !important; border: none !important; border-radius: ${PILL} !important; }`,
+    `.bubble-header-action-icon svg { width: ${vh(f.mediaIcon)} !important; height: ${vh(f.mediaIcon)} !important; }`,
+    `.bubble-header-action-icon { color: ${pal.text} !important; }`,
+    ...pressedCss(".bubble-header-action-button", pal.text),
+    `.bubble-pop-up-container { padding: 0 ${pad} ${pad} !important; }`,
+    "",
+  ].join("\n");
+  const card = isSmall(cfg.device) ? climateCardSmall(f, pal, c, entity, attrs) : climateCardLarge(f, pal, c, entity, attrs);
+  // a standalone Bubble Card pop-up (Bubble Card 3.2+): its cards live inside it, no vertical-stack needed
+  return { type: "custom:bubble-card", card_type: "pop-up", hash: CLIMATE_HASH, entity, name: attrs.friendly_name || "Climate", icon: "mdi:fan", close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(f.climate.width), margin_top_desktop: "3vh", styles, cards: [card] };
+}
+
+// Tablet: Home Assistant's own thermostat card (temperature dial, fan dropdown and mode buttons).
+function climateCardLarge(f, pal, c, entity, attrs) {
   const modes = CLIMATE_MODES.filter((m) => !attrs.hvac_modes || attrs.hvac_modes.includes(m));
   const features = [];
   features.push({ type: "climate-fan-modes", style: "dropdown", ...(attrs.fan_modes ? { fan_modes: attrs.fan_modes } : {}) });
   features.push({ type: "climate-hvac-modes", style: "icons", hvac_modes: modes });
-  const thermostat = { type: "thermostat", entity, features, name: { type: "device" }, card_mod: {
+  const touch = vh(f.touch), icon = vh(f.mediaIcon);
+  const { heat, cool, other, on } = c.draw;
+  // Home Assistant picks the colour of the dial and of the selected mode from these variables
+  const states = { heat, cool, fan_only: other, dry: other, auto: on, heat_cool: on, active: on, off: pal.text, inactive: pal.text };
+  const vars = [
+    ...Object.entries(states).map(([s, color]) => `--state-climate-${s}-color: ${color}`),
+    `--state-inactive-color: ${pal.text}`, `--state-unavailable-color: ${pal.text}`, `--disabled-color: ${pal.text}`, `--clear-background-color: ${c.panel}`,
+    ...["s", "m", "l"].map((size) => `--ha-font-size-${size}: ${vh(f.read)}`),
+    `--primary-color: ${pal.text}`, `--ha-color-fill-primary-quiet-resting: ${c.button}`, `--ha-color-fill-primary-quiet-hover: ${c.button}`,
+  ];
+  return {
+    type: "thermostat", entity, features, name: { type: "device" },
+    grid_options: { columns: 12, rows: "auto" }, // as high as its content, not a number of 56px rows
+    card_mod: {
       style: {
-        ".": "ha-card p.title, ha-card > ha-icon-button { display: none !important; } /* no title or menu: the pop-up header already names it */\nha-card { --ha-card-border-width: 0px; }\nha-card div.container { max-width: 300px !important; margin: 0 auto !important; } /* smaller dial so the pop-up fits the screen */\n",
+        ".": [
+          surfaceCss("transparent", BLOCK_RADIUS),
+          `ha-card${OWN} { ${inkVars(pal)} ${vars.map((v) => `${v} !important;`).join(" ")} }`,
+          "ha-card p.title, ha-card > ha-icon-button { display: none !important; } /* no title or menu: the pop-up header already names it */",
+          `ha-card div.container { width: ${vh(f.climate.dial)} !important; flex: none !important; margin: 0 auto !important; }`,
+          "ha-card div.container > * { width: 100% !important; box-sizing: border-box !important; }",
+          `hui-card-features { padding: 0 !important; --ha-card-feature-gap: ${vh(f.inner)} !important; --feature-height: ${touch} !important; --feature-border-radius: ${PILL} !important; }`,
+          "",
+        ].join("\n"),
         // the card hides the +/- buttons when the dial is small; keep them
-        "ha-state-control-climate-temperature$": ".buttons { display: flex !important; }\n",
+        "ha-state-control-climate-temperature$": [
+          ".buttons { display: flex !important; }",
+          `.buttons ha-outlined-icon-button { --ha-icon-button-size: ${touch} !important; --mdc-icon-size: ${icon} !important; color: ${pal.text} !important; }`,
+          `.label { color: ${pal.text} !important; }`,
+          `.info { --mdc-icon-size: ${vh(f.read)} !important; line-height: 1.2 !important; gap: 0.5vh !important; }`,
+          `.info ha-big-number { font-size: ${vh(f.climate.temp)} !important; }`,
+          "",
+        ].join("\n"),
+        "hui-card-features$ hui-card-feature$": {
+          "hui-climate-fan-modes-card-feature$": { ".": `ha-control-select-menu { --mdc-icon-size: ${icon} !important; }\n`, "ha-control-select-menu$": `ha-dropdown-item { min-height: ${touch} !important; }\n` },
+          // the selected mode: a tint of its colour behind the icon, like the selected navbar button
+          "hui-climate-hvac-modes-card-feature$": { ".": `ha-control-select { --mdc-icon-size: ${icon} !important; --control-select-selected-opacity: 0.3 !important; --control-select-background-opacity: 0.1 !important; }\n`, "ha-control-select$": `.option.selected { color: ${pal.text} !important; }\n` },
+        },
       },
-    } };
-  return { type: "custom:bubble-card", card_type: "pop-up", hash: CLIMATE_HASH, entity, name: attrs.friendly_name || "Climate", icon: "mdi:fan", close_by_clicking_outside: true, bg_opacity: 92, bg_blur: 16, width_desktop: "400px", margin_top_desktop: "3vh", cards: [thermostat] };
+    },
+  };
 }
 
-// Small screen: a Bubble Card climate card with the mode and fan dropdowns inside it.
-function climatePopupSmall(cfg, hass) {
-  const entity = cfg.pages.climate.entity;
-  const attrs = hass?.states?.[entity]?.attributes || {};
-  // The thermostat is a Bubble Card climate card (temperature, +/- and on/off) with the mode and fan mode as selects to the
-  // right of it. Bubble draws the same card on every screen, so only the pop-up width differs.
+// Small screen: a Bubble Card climate card with four rows, each as high as a button: the name and the state, the temperature with - and +,
+// and the mode and fan dropdowns.
+function climateCardSmall(f, pal, c, entity, attrs) {
   const select = (name, attribute) => ({ sub_button_type: "select", show_arrow: true, hide_when_parent_unavailable: true, show_background: true, show_icon: false, show_name: false, ...(attribute === "fan_modes" ? { show_state: false, show_attribute: true, attribute: "fan_mode" } : { show_state: true }), name, select_attribute: attribute });
   const group = [select("Mode", "hvac_modes"), ...(attrs.fan_modes ? [select("Fan", "fan_modes")] : [])];
-  const climate = {
+  const touch = vh(f.touch), icon = vh(f.mediaIcon), row = (n) => vh(n * (f.touch + f.inner));
+  const button = `height: ${touch} !important; border: none !important; border-radius: ${PILL} !important; box-shadow: none !important; color: ${pal.text} !important;`;
+  return {
     type: "custom:bubble-card",
     card_type: "climate",
     entity,
+    show_state: true,
     main_buttons_position: "bottom",
     main_buttons_full_width: true,
     // the mode and fan dropdowns: one under the other, each full width, inside this card
     sub_button: { bottom: group.map((b) => ({ name: b.name, buttons_layout: "inline", fill_width: true, group: [b] })) },
-    grid_options: { rows: 4, columns: 12 },
+    grid_options: { rows: "auto", columns: 12 },
     // Bubble puts the dropdown row above the temperature buttons and side by side; here the temperature buttons come first and
     // the dropdowns follow one under the other
     styles: [
-      ".bubble-climate-container, .bubble-climate { height: 226px !important; }",
-      ".bubble-buttons-container { height: 54px !important; }",
-      ".bubble-climate-minus-button, .bubble-climate-plus-button, .bubble-temperature-display { height: 54px !important; }",
-      ".bubble-buttons-container { top: 62px !important; bottom: auto !important; }",
-      ".bubble-sub-button-bottom-container { top: 126px !important; bottom: auto !important; height: auto !important; }",
-      ".bubble-sub-button-alignment-lane { flex-direction: column !important; align-items: stretch !important; gap: 8px !important; }",
-      ".bubble-sub-button-group { width: 100% !important; }",
+      surfaceCss("transparent", BLOCK_RADIUS),
+      `.bubble-climate-container${OWN} { ${inkVars(pal)} --ha-font-size-m: ${vh(f.read)}; --bubble-select-list-width: 60vh; --bubble-select-list-border-radius: ${BLOCK_RADIUS}; --bubble-select-list-background-color: ${c.panel}; --bubble-select-list-item-accent-color: ${c.button}; height: ${vh((group.length + 2) * f.touch + (group.length + 1) * f.inner)} !important; background: transparent !important; border: none !important; border-radius: ${BLOCK_RADIUS} !important; box-shadow: none !important; }`,
+      `.bubble-climate { height: 100% !important; }`,
+      // unavailable: only the icon is faded, as on the tiles
+      `.is-unavailable${OWN} { opacity: 1 !important; }`,
+      `.bubble-background { background: transparent !important; }`,
+      `.bubble-content-container { height: ${touch} !important; min-height: 0 !important; margin: 0 !important; }`,
+      `.bubble-main-icon-container { margin: 0 !important; width: ${touch} !important; height: ${touch} !important; min-width: ${touch} !important; background: transparent !important; }`,
+      `.bubble-main-icon { --mdc-icon-size: ${icon} !important; color: ${pal.text} !important; opacity: 1 !important; }`,
+      `.is-unavailable .bubble-main-icon { opacity: 0.4 !important; }`,
+      `.bubble-name-container { flex-direction: row !important; align-items: center !important; justify-content: space-between !important; gap: ${vh(f.inner)} !important; margin: 0 ${vh(f.inner)} 0 0 !important; line-height: 1.2 !important; }`,
+      `.bubble-name, .bubble-state { ${tileText(f.read, pal)} opacity: 1 !important; }`,
+      `.bubble-buttons-container { top: ${row(1)} !important; bottom: auto !important; height: ${touch} !important; margin: 0 !important; padding: 0 !important; }`,
+      `.bubble-climate-minus-button, .bubble-climate-plus-button, .bubble-climate-temp-display { ${button} background: ${c.button} !important; }`,
+      `.bubble-climate-temp-display { font-size: ${vh(f.read)} !important; background: \${state === "heat" ? "${c.fill.heat}" : state === "cool" ? "${c.fill.cool}" : "${c.button}"} !important; }`,
+      `.bubble-climate-minus-button-icon, .bubble-climate-plus-button-icon { --mdc-icon-size: ${icon} !important; }`,
+      `.bubble-sub-button-bottom-container { top: ${row(2)} !important; bottom: auto !important; height: auto !important; width: 100% !important; margin: 0 !important; }`,
+      `.bubble-sub-button-alignment-lane { flex-direction: column !important; align-items: stretch !important; gap: ${vh(f.inner)} !important; }`,
+      `.bubble-sub-button-group { width: 100% !important; }`,
+      `.bubble-sub-button${OWN} { ${button} background: ${c.button} !important; font-size: ${vh(f.read)} !important; }`,
+      `.bubble-dropdown-container { height: ${touch} !important; width: ${icon} !important; }`,
+      `.bubble-dropdown-select { height: ${touch} !important; }`,
+      `.bubble-dropdown-arrow { width: ${icon} !important; height: ${icon} !important; --mdc-icon-size: ${icon} !important; }`,
+      `ha-dropdown-item${OWN} { min-height: ${touch} !important; }`,
+      ...pressedCss(".bubble-climate-minus-button", pal.text),
+      ...pressedCss(".bubble-climate-plus-button", pal.text),
       "",
     ].join("\n"),
   };
-  // a standalone Bubble Card pop-up (Bubble Card 3.2+): its cards live inside it, no vertical-stack needed
-  return { type: "custom:bubble-card", card_type: "pop-up", hash: CLIMATE_HASH, entity, name: attrs.friendly_name || "Climate", icon: "mdi:fan", close_by_clicking_outside: true, bg_opacity: 92, bg_blur: 16, width_desktop: "600px", margin_top_desktop: "3vh", cards: [climate] };
 }
 
 // Puts the pop-up next to the navbar card, wherever that is in the view.

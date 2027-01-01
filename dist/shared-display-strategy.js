@@ -28,6 +28,7 @@ const FORMS = {
     maxButtons: 7, // icons that fit in the side navbar
     navbar: { icon: 36, button: 68, gap: 8 }, // px
     maxBlocks: 5, // cards on the Home with quick controls, the weather card included
+    maxLights: 6, // tiles on the Lights page
     cardWidth: 59, // inside the padding of a full card, at the narrowest screen shape
     name: 4.6, // the name on a card
     icon: 6.5, // the icon on a card
@@ -51,6 +52,7 @@ const FORMS = {
     maxButtons: 5,
     navbar: { icon: 28, button: 56, gap: 8 },
     maxBlocks: 3,
+    maxLights: 4,
     cardWidth: 75,
     name: 9,
     icon: 11,
@@ -130,7 +132,7 @@ const DEFAULT_CONFIG = {
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
   header: "managed", // the Home Assistant header: "managed" (the dashboard's own kiosk_mode block decides), "hidden" or "shown"
   header_users: "", // with header "hidden": display names of the users who still see it, comma separated
-  navbar: { light_entity: "", hide: false, shortcuts: [] }, // hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
+  navbar: { light_entity: "", light_action: "toggle", hide: false, shortcuts: [] }, // light_action: the light button switches light_entity ("toggle") or opens the Lights page ("page"); hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
     baby: { enabled: false, camera: "" },
@@ -140,6 +142,7 @@ const DEFAULT_CONFIG = {
     calendar: { enabled: false, entities: [], source: "dashboard", ks_entity: "", ks_view: "Week" }, // ks_entity: its "Calendar view" select; ks_view: Day, Week, Month or Schedule
     timer: { enabled: false, source: "dashboard", entity: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
     shopping: { enabled: false, entity: "", hide_completed: true },
+    lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
 };
 
@@ -157,6 +160,8 @@ const PAGE_META = {
   shopping: { path: "shopping", label: "Shopping", icon: "mdi:cart-outline" },
 };
 
+const LIGHTS_PATH = "lights"; // not in PAGE_META: it belongs to the navbar's light button, so it has no place in the page order
+
 // The pages in the order the user chose (page_order), with any page not in it following in the default order.
 export function pageOrder(cfg) {
   const known = Object.keys(PAGE_META);
@@ -172,11 +177,11 @@ const DEPENDENCIES = [
     check: (el) => typeof el.getStubConfig === "function", wrong: "the original Digital Clock card is installed instead; remove it" },
   { element: "mushroom-empty-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
   { element: "mushroom-chips-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
-  { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "shopping"] },
+  { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
   { element: "simple-timer-card", name: "Simple Timer Card", repo: "eyalgal/simple-timer-card", pages: ["timer"] },
-  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate"] },
+  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "lights"] },
   { element: "mini-graph-card", name: "Mini Graph Card", repo: "kalkih/mini-graph-card", pages: ["homegraph"] },
-  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping"] },
+  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
   { element: "calendar-card-pro", name: "Calendar Card Pro", repo: "alexpfau/calendar-card-pro", pages: ["calendar"] },
   { element: "advanced-camera-card", name: "Advanced Camera Card", repo: "dermotduffy/advanced-camera-card", pages: ["baby", "cameras"] },
 ];
@@ -304,8 +309,15 @@ export function normaliseConfig(raw) {
   h.screens = screens;
   h.layout = screens[0].layout;
   h.quick_buttons = screens[0].quick_buttons;
+  if (cfg.navbar.light_action !== "page") cfg.navbar.light_action = "toggle";
+  const lights = isObj(cfg.pages.lights) ? cfg.pages.lights : {};
+  cfg.pages.lights = { ...lights, entities: (Array.isArray(lights.entities) ? lights.entities : []).map((x) => (typeof x === "string" ? { entity: x } : x)).filter(isObj) };
   return cfg;
 }
+
+// The lights on the Lights page, as many as fit on the screen. None when the light button doesn't open the page, or there is no navbar to open it from.
+export const pageLights = (cfg) =>
+  cfg.navbar.light_action === "page" && !cfg.navbar.hide ? cfg.pages.lights.entities.filter((x) => x.entity).slice(0, formOf(cfg.device).maxLights) : [];
 
 // The settings for the display that is asking: the entry of the signed-in user (by id, else by display name) laid over the dashboard's own.
 // A user without an entry gets the dashboard's settings.
@@ -393,6 +405,7 @@ export function missingDependencies(cfg, registry = customElements) {
   const enabled = Object.keys(cfg.pages).filter((p) => cfg.pages[p].enabled && !ksChosen(cfg, p));
   const screens = cfg.pages.home.screens || [{ layout: cfg.pages.home.layout, quick_buttons: cfg.pages.home.quick_buttons }];
   if (cfg.pages.home.enabled && screens.some((s) => s.layout in CARD_COUNTS)) enabled.push("home4");
+  if (pageLights(cfg).length) enabled.push("lights");
   // a sensor or number shown as a graph among the controls of the block layouts needs the Mini Graph Card
   if (cfg.pages.home.enabled && screens.some((s) => s.layout in CARD_COUNTS && (s.quick_buttons || []).some((b) => displayOf(b, cfg.device, s.layout) === "graph" && !hasShortcut(cfg, b)))) enabled.push("homegraph");
   return DEPENDENCIES.filter((d) => d.pages.some((p) => enabled.includes(p)) && !installed(d, registry) && !(d.element === "navbar-card" && cfg.navbar && cfg.navbar.hide));
@@ -433,6 +446,31 @@ export function layoutNavbarRoutes(pages, lightRoute, max = MAX_NAVBAR_BUTTONS, 
   return routes;
 }
 
+// The light button, always the last one: it switches one light, or opens the Lights page and then stands for all the lights on it.
+// The icon's shape tells on, off and unavailable apart; the colour only adds to it. Navbar Card runs the templates, and the entity IDs
+// go into them as JSON, so they can only ever be text.
+function lightButton(cfg, base, pal) {
+  const lights = pageLights(cfg);
+  const light = cfg.navbar.light_entity;
+  if (!lights.length && !light) return null;
+  const template = (on, off, unavailable) => [
+    "[[[",
+    `  const s = ${JSON.stringify(lights.length ? lights.map((x) => x.entity) : [light])}.map((e) => hass.states[e]?.state);`,
+    `  if (s.includes("on")) return ${JSON.stringify(on)};`,
+    `  return s.every((v) => v === undefined || v === "unavailable") ? ${JSON.stringify(unavailable)} : ${JSON.stringify(off)};`,
+    "]]]",
+  ].join("\n");
+  const idle = lights.length ? "var(--light-off-color, var(--primary-text-color))" : "var(--primary-text-color)";
+  return {
+    icon: template("mdi:lightbulb", "mdi:lightbulb-outline", "mdi:lightbulb-alert-outline"),
+    label: "",
+    ...(lights.length
+      ? { url: `/${base}/${LIGHTS_PATH}` }
+      : { url: "", tap_action: { action: "toggle", entity: light }, hold_action: { action: "more-info", entity: light } }),
+    icon_color: template(pal.mark || pal.accent, idle, idle),
+  };
+}
+
 function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   const pages = [];
   const tail = []; // the climate fan goes below the "More" popup, above the light
@@ -453,18 +491,8 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   }
   // Kiosk Satellite shortcuts follow the pages (and move into the "More" pop-up with them when the bar is full)
   for (const sc of cfg._navShortcuts || []) pages.push({ icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action });
-  const light = cfg.navbar.light_entity;
-  const lightRoute = light
-    ? {
-        icon: "mdi:lightbulb",
-        label: "",
-        url: "",
-        tap_action: { action: "toggle", entity: light },
-        hold_action: { action: "more-info", entity: light },
-        icon_color:
-          "[[[\n  return hass.states['" + light + "']?.state === 'on' ? '" + (cfg.palette && cfg.palette.light ? LAMP_ON_LIGHT : "yellow") + "' : 'var(--primary-text-color)';\n]]]\n",
-      }
-    : null;
+  const pal = cfg.palette || DEFAULT_PALETTE;
+  const lightRoute = lightButton(cfg, base, pal);
   const routes = layoutNavbarRoutes(pages, lightRoute, formOf(cfg.device).maxButtons, tail);
   const card = {
     type: "custom:navbar-card",
@@ -473,7 +501,6 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
   };
   card.desktop = { position: "right", mode: "floating" };
   const nb = formOf(cfg.device).navbar;
-  const pal = cfg.palette || DEFAULT_PALETTE;
   {
     card.styles = [
       `:host { --navbar-background-color: ${panelBg(pal)} !important; ${inkVars(pal)} }`,
@@ -485,6 +512,7 @@ function buildNavbar(cfg, base, { autoPadding = true } = {}) {
       `.navbar-card.desktop { gap: ${nb.gap}px !important; }`,
       `.button { max-width: ${nb.button}px !important; height: ${nb.button}px !important; position: relative !important; }`,
       ...pressedCss(".button", pal.text),
+      ...(pageLights(cfg).length ? [`.button.active { --light-off-color: ${pal.mark || pal.accent}; } /* on the Lights page its button is the selected one, also while the lights are off */`] : []),
       "",
     ].join("\n");
   }
@@ -761,8 +789,6 @@ export function paletteFor(pal, light) {
 // The only two corner radii: every card, and round buttons and bars inside a card.
 const BLOCK_RADIUS = "3vh";
 const PILL = "999px";
-// The navbar light button while the light is on, in the light set: plain yellow can't be seen on a light panel.
-const LAMP_ON_LIGHT = "#8A5000";
 
 /* ---- Surfaces: a theme can restyle every card, often with !important and its own ::before layer, so load order used to decide
    what a card looked like. OWN adds the weight of an id to a selector (no element has this id), so these rules always win. ---- */
@@ -1157,10 +1183,10 @@ function quickButtonList(cfg, hass, buttons, tileOpts) {
   return buttons.map((b) => quickTileFor(b, hass, cfg.palette, tileOpts));
 }
 
-function homePanel(cfg, base, missing, grid) {
+function homePanel(cfg, base, missing, grid, { path = PAGE_META.home.path, title = "Home" } = {}) {
   const stack = [grid, buildNavbar(cfg, base)];
   if (missing.length) stack.unshift(missingCard(missing));
-  const view = { type: "panel", path: PAGE_META.home.path, title: "Home", cards: [{ type: "vertical-stack", cards: stack }] };
+  const view = { type: "panel", path, title, cards: [{ type: "vertical-stack", cards: stack }] };
   const bg = backgroundFor(cfg);
   if (bg) view.background = bg;
   return view;
@@ -1266,6 +1292,22 @@ function homeBlocksView(cfg, base, missing, hass, count) {
   }
   const grid = { type: "grid", columns: 2, square: false, cards: cells, card_mod: { style: homeGridCss(f, cfg.navbar.hide) } };
   return homePanel(cfg, base, missing, grid);
+}
+
+// The Lights page: the same tiles and grid as Home. One or two lights fill the height, three or four take a quadrant each, and five or six
+// (a tablet only) go three to a row as narrow tiles.
+function lightsView(cfg, base, hass) {
+  const lights = pageLights(cfg);
+  const n = lights.length;
+  const opts = { rows: n <= 2 ? 2 * QUADRANT_ROWS : QUADRANT_ROWS, narrow: n > 4, device: cfg.device };
+  const grid = {
+    type: "grid",
+    columns: n > 4 ? 3 : Math.min(n, 2),
+    square: false,
+    cards: lights.map((b) => tileFor(b, hass, cfg.palette, opts)),
+    card_mod: { style: homeGridCss(formOf(cfg.device), cfg.navbar.hide) },
+  };
+  return homePanel(cfg, base, [], grid, { path: LIGHTS_PATH, title: "Lights" });
 }
 
 function homeView(cfg, base, missing, hass) {
@@ -1992,6 +2034,7 @@ export function generateDashboard(rawConfig, hass, missingOverride, palette, pic
     return pageOrder(cfg).findIndex((k) => PAGE_META[k].path === (extra ? PAGE_META.home.path : v.path)) + (extra ? parseInt(extra[1], 10) / 100 : 0);
   };
   result.views.sort((a, b) => viewRank(a) - viewRank(b));
+  if (pageLights(cfg).length) result.views.push(lightsView(cfg, base, hass)); // last, like its button in the navbar
   // Home Assistant opens the first view when the address names no page. The pages before the start page move to the end, so swiping goes
   // through them in the same order.
   const start = result.views.findIndex((v) => v.path === cfg._startPage);
@@ -2041,7 +2084,8 @@ const LABELS = {
   show_labels: "Show text labels under navbar icons",
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
   header_users: "Users who still see the header (display names, comma separated)",
-  light_entity: "Light toggle (optional)",
+  light_action: "Light button",
+  light_entity: "Light (optional)",
   hide: "Hide the navbar and swipe left or right between pages instead",
   weather: "Weather entity (optional)",
   time_format: "Clock",
@@ -2306,6 +2350,7 @@ class SharedDisplayEditor extends HTMLElement {
       if (new Set(users).size < users.length) return "Each user can only be listed once.";
     }
     if (id === "pages" && !PAGE_ORDER.some((k) => c.pages[k].enabled)) return "Turn on at least one page.";
+    if (id === "navbar" && c.navbar.light_action === "page" && !c.navbar.hide && !pageLights(c).length) return "Add at least one light, or let the light button switch one light.";
     if (id === "satellite" && c.kiosk_satellite.enabled && !ksRef(c.kiosk_satellite)) return "Choose your Kiosk Satellite device.";
     if (id === "cameras" && ksChosen(c, "cameras")) return c.pages.cameras.ks_entity ? "" : "Choose the Kiosk Satellite button that shows your camera view.";
     if (id === "calendar" && ksChosen(c, "calendar")) return c.pages.calendar.ks_entity ? "" : "Choose the Kiosk Satellite Calendar view entity.";
@@ -2375,13 +2420,13 @@ class SharedDisplayEditor extends HTMLElement {
     return t;
   }
 
-  _list(parent, items, schema, addText, emptyItem) {
+  _list(parent, items, schema, addText, emptyItem, max = Infinity) {
     items.forEach((item, i) => {
       const row = this._el("div", "row", undefined, parent);
       this._form(row, schema, item, (v) => this._change(() => (items[i] = v)));
       this._button(row, "Remove", () => this._change(() => items.splice(i, 1), true), "btn small");
     });
-    this._button(parent, addText, () => this._change(() => items.push({ ...emptyItem }), true), "btn small");
+    if (items.length < max) this._button(parent, addText, () => this._change(() => items.push({ ...emptyItem }), true), "btn small");
   }
 
   _render() {
@@ -2458,7 +2503,7 @@ class SharedDisplayEditor extends HTMLElement {
       const row = this._el("div", "dep", undefined, body);
       const left = this._el("div", "", undefined, row);
       this._el("div", "n", g.name, left);
-      this._el("div", "d", "Used by: " + [...g.pages].map((p) => (PAGE_INFO[p] ? PAGE_INFO[p].title : "Home tiles")).join(", "), left);
+      this._el("div", "d", "Used by: " + [...g.pages].map((p) => (PAGE_INFO[p] ? PAGE_INFO[p].title : p === "lights" ? "Lights page" : "Home tiles")).join(", "), left);
       if (wrong) this._el("div", "d", wrong.wrong.charAt(0).toUpperCase() + wrong.wrong.slice(1) + ".", left);
       const right = this._el("div", "status", undefined, row);
       if (!ok && g.repo) {
@@ -2580,6 +2625,7 @@ class SharedDisplayEditor extends HTMLElement {
     const select = (name, options, more = {}) => ({ name, selector: { select: { mode: "dropdown", options, ...more } } });
     const pages = pageOrder(c).filter((k) => k !== "climate" && c.pages[k].enabled && !ksChosen(c, k)).flatMap((k) =>
       k === "home" ? c.pages.home.screens.map((_, i) => ({ value: i ? `home-${i + 1}` : "home", label: i ? `Home ${i + 1}` : "Home" })) : [{ value: PAGE_META[k].path, label: PAGE_INFO[k].title }]);
+    if (pageLights(c).length) pages.push({ value: LIGHTS_PATH, label: "Lights" });
     c.displays.forEach((d, i) => {
       const box = this._el("div", "cardbox", undefined, body);
       const known = users.some((u) => u.value === d.user) || !d.user ? users : [...users, { value: d.user, label: d.name || d.user }];
@@ -2970,13 +3016,27 @@ class SharedDisplayEditor extends HTMLElement {
       })
     );
     if (n.hide) {
-      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on this display, you can enable swipe navigation there instead. The climate pop-up, the light shortcut and Kiosk Satellite shortcuts live in the navbar, so add the thermostat and light as Home cards instead.", body);
+      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on this display, you can enable swipe navigation there instead. The climate pop-up, the light button with its Lights page and Kiosk Satellite shortcuts live in the navbar, so add the thermostat and light as Home cards instead.", body);
       return;
     }
     const light = this._el("div", "", undefined, body);
     light.style.marginTop = "16px";
-    this._form(light, [{ name: "light_entity", selector: { entity: { domain: "light" } } }], n, (v) => this._change((c) => (c.navbar.light_entity = v.light_entity || "")));
-    this._el("p", "note", "Adds a light button to the bottom of the navbar that switches this light on and off.", body);
+    const entity = { entity: { domain: "light" } };
+    const toPage = n.light_action === "page";
+    const lights = this._config.pages.lights.entities;
+    this._form(light, [{ name: "light_action", selector: { select: { mode: "dropdown", options: [{ value: "toggle", label: "Switches one light on and off" }, { value: "page", label: "Opens a page with your lights" }] } } }], n, (v) =>
+      this._change((c) => {
+        c.navbar.light_action = v.light_action || "toggle";
+        if (c.navbar.light_action === "page" && !lights.length) lights.push({ entity: n.light_entity || "", name: "", icon: "" }); // start from the light it switched
+      }, true));
+    if (toPage) {
+      const max = Math.max(...Object.values(FORMS).map((f) => f.maxLights));
+      this._list(light, lights, [{ name: "entity", label: "Light", selector: entity }, { name: "name", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }], "Add light", { entity: "", name: "", icon: "" }, max);
+      this._el("p", "note", `The light button at the bottom of the navbar opens this page. It shows as on while any of these lights is on. A tablet has room for ${FORMS.tablet.maxLights} lights and a small screen for the first ${FORMS.small.maxLights}.`, body);
+    } else {
+      this._form(light, [{ name: "light_entity", selector: entity }], n, (v) => this._change((c) => (c.navbar.light_entity = v.light_entity || "")));
+      this._el("p", "note", "Adds a light button to the bottom of the navbar that switches this light on and off.", body);
+    }
     if (!ks.enabled) return;
 
     // Kiosk Satellite shortcuts: buttons that open one of its views
@@ -3049,7 +3109,7 @@ class SharedDisplayEditor extends HTMLElement {
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
     row("Displays with their own settings", c.displays.length ? c.displays.map((d) => d.name || d.user).filter(Boolean).join(", ") : "None");
     row("Header", HEADER_INFO[c.header][0]);
-    row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
+    row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [pageLights(c).length ? `Lights page (${pageLights(c).length})` : c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
     // steps left incomplete (possible now that steps can be visited in any order), each one a button that goes to it
     const steps = this._steps();
     steps.forEach((id, idx) => {

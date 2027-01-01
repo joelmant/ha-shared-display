@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3, items: 4 }, // the Music page: the cover, the track's title (and its lines), play/pause, and the speakers and favourites shown at a time
+    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title (and its lines), play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2, items: 2 },
+    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2, items: 2, popup: 176 },
   },
 };
 
@@ -1649,12 +1649,11 @@ export function climateColors(pal) {
   };
 }
 
-// The pop-up around the controls: panel, header and close button. Bubble Card keeps these styles away from the cards inside the pop-up,
+const POPUP_TOP = 3; // vh above a pop-up
+
+// A pop-up: panel, header and close button around the cards. Bubble Card keeps these styles away from the cards inside the pop-up,
 // but the variables reach them.
-function climatePopup(cfg, hass) {
-  const f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE, c = climateColors(pal);
-  const entity = cfg.pages.climate.entity;
-  const attrs = hass?.states?.[entity]?.attributes || {};
+function popupCard(f, pal, c, { hash, entity, name, icon, width, cards }) {
   const touch = vh(f.touch), pad = vh(f.pad);
   const styles = [
     `.bubble-pop-up { ${inkVars(pal)} --bubble-pop-up-border-radius: ${BLOCK_RADIUS}; --bubble-pop-up-main-background-color: ${c.panel}; --bubble-pop-up-header-overlap: 0px; --bubble-pop-up-bottom-padding: 0px !important; box-shadow: none !important; }`,
@@ -1673,9 +1672,16 @@ function climatePopup(cfg, hass) {
     `.bubble-pop-up-container { padding: 0 ${pad} ${pad} !important; }`,
     "",
   ].join("\n");
-  const card = isSmall(cfg.device) ? climateCardSmall(f, pal, c, entity, attrs) : climateCardLarge(f, pal, c, entity, attrs);
   // a standalone Bubble Card pop-up (Bubble Card 3.2+): its cards live inside it, no vertical-stack needed
-  return { type: "custom:bubble-card", card_type: "pop-up", hash: CLIMATE_HASH, entity, name: attrs.friendly_name || "Climate", icon: "mdi:fan", close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(f.climate.width), margin_top_desktop: "3vh", styles, cards: [card] };
+  return { type: "custom:bubble-card", card_type: "pop-up", hash, ...(entity ? { entity } : { button_type: "name" }), name, icon, close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(width), margin_top_desktop: vh(POPUP_TOP), styles, cards };
+}
+
+function climatePopup(cfg, hass) {
+  const f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE, c = climateColors(pal);
+  const entity = cfg.pages.climate.entity;
+  const attrs = hass?.states?.[entity]?.attributes || {};
+  const card = isSmall(cfg.device) ? climateCardSmall(f, pal, c, entity, attrs) : climateCardLarge(f, pal, c, entity, attrs);
+  return popupCard(f, pal, c, { hash: CLIMATE_HASH, entity, name: attrs.friendly_name || "Climate", icon: "mdi:fan", width: f.climate.width, cards: [card] });
 }
 
 // Tablet: Home Assistant's own thermostat card (temperature dial, fan dropdown and mode buttons).
@@ -1779,11 +1785,14 @@ function climateCardSmall(f, pal, c, entity, attrs) {
 }
 
 // Puts the pop-up next to the navbar card, wherever that is in the view.
+// Pop-ups share the navbar's place on the page, without taking any height.
+const withPopups = (navbar, popups) => ({ type: "vertical-stack", cards: [navbar, ...popups], card_mod: { style: ":host { --stack-card-gap: 0px; display: block; height: 0; }\n" } });
+
 function attachClimatePopup(node, popup) {
   if (Array.isArray(node)) {
     const i = node.findIndex((c) => c && c.type === "custom:navbar-card");
     if (i >= 0) {
-      node[i] = { type: "vertical-stack", cards: [node[i], popup], card_mod: { style: ":host { --stack-card-gap: 0px; display: block; height: 0; }\n" } };
+      node[i] = withPopups(node[i], [popup]);
       return true;
     }
     return node.some((n) => attachClimatePopup(n, popup));
@@ -2445,11 +2454,22 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
+// The pop-ups opened from the buttons at the top of the page. Each has its own address, so it can also be opened by one.
+const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" } };
+
 function musicView(cfg, base) {
-  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music;
+  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
   const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
-  return fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
+  const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
+  const panels = [favorites.length && "favorites", (players_from !== "list" || players.length) && "speakers"].filter(Boolean);
+  const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, cards: [{ ...card, panel }] }));
+  const stack = view.cards[0].cards;
+  if (popups.length) stack.push(withPopups(stack.pop(), popups));
+  return view;
 }
+
+// The player chosen under Speakers. The page and its pop-ups are separate cards, so they share it here; "" is the display's own player.
+const music = { picked: "", cards: new Set() };
 
 const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: a speaker that was off needs about 6 seconds
 const SAID_MS = 10000; // how long "Couldn't add" stays
@@ -2502,10 +2522,12 @@ export const musicPlayers = (music, hass) => {
     .sort((a, b) => gone(a) - gone(b) || a.name.localeCompare(b.name));
 };
 
-const musicCardCss = (pal, f, noNavbar) => {
+const musicCardCss = (pal, f, noNavbar, panel) => {
   const m = f.music, inner = vh(f.inner), line = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
   return [
     ...pageCardCss(pal, f, noNavbar),
+    // in a pop-up: what its header and edges leave of the screen's height
+    panel ? `:host { height: ${vh(100 - 2 * POPUP_TOP - f.touch - 3 * f.pad)}; padding: 0; }` : "",
     `.now { flex: 1; min-height: 0; box-sizing: border-box; padding: ${vh(f.pad)}; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: ${vh(f.gap)}; touch-action: manipulation; }`,
     `.art { width: ${vh(m.art)}; height: ${vh(m.art)}; border-radius: ${BLOCK_RADIUS}; overflow: hidden; background: ${solidBg(pal, pal.track)}; display: flex; align-items: center; justify-content: center; --mdc-icon-size: ${vh(m.art * 0.4)}; pointer-events: none; }`,
     ".art img { width: 100%; height: 100%; object-fit: cover; }",
@@ -2519,16 +2541,9 @@ const musicCardCss = (pal, f, noNavbar) => {
     "button span { display: flex; }",
     ".state { flex: none; }",
     ".unavailable .art { opacity: 0.4; }",
-    // with a list of speakers: on a tablet beside what is playing, on a small screen one at a time
-    `.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: ${vh(f.gap)}; }`,
-    ".main.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
-    ".now[hidden], .right[hidden], .side[hidden], .tabs[hidden] { display: none; }",
-    `.right { min-height: 0; display: flex; flex-direction: column; gap: ${vh(f.gap)}; }`,
-    `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
-    ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
-    `.split .title { ${size(m.title * 0.85)} }`,
     `.small .now { padding: ${inner}; }`,
-    `.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
+    ".bar[hidden] { display: none; }",
+    `.bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
     `.side { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
     `.rows { flex: 1; min-height: 0; display: grid; gap: ${inner}; }`,
     `.row { min-height: 0; box-sizing: border-box; padding: 1.2vh; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; align-content: center; align-items: center; gap: 1.2vh ${inner}; grid-template-columns: minmax(0, 1fr) auto; }`,
@@ -2572,15 +2587,14 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._config = config;
     this._form = formOf(config.device);
     this.shadowRoot.textContent = "";
-    this._el("style", "", musicCardCss({ ...DEFAULT_PALETTE, ...config.palette }, this._form, config.no_navbar), this.shadowRoot);
+    this._el("style", "", musicCardCss({ ...DEFAULT_PALETTE, ...config.palette }, this._form, config.no_navbar, config.panel), this.shadowRoot);
     const page = this._el("div", "page", "", this.shadowRoot);
     if (this._small) page.classList.add("small");
-    if (this._small) this._tabs = this._el("div", "tabs", "", page);
-    this._main = this._el("div", "main", "", page);
-    this._now = this._el("div", "now", "", this._main);
-    this._right = this._el("div", "right", "", this._main);
-    if (!this._small) this._tabs = this._el("div", "tabs", "", this._right);
-    this._side = this._el("div", "side", "", this._right);
+    if (config.panel) this._side = this._el("div", "side", "", page);
+    else {
+      this._bar = this._el("div", "bar", "", page);
+      this._now = this._el("div", "now", "", page);
+    }
     this._holdFor(page);
     this._reset();
     this._update();
@@ -2588,12 +2602,13 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   get _small() { return this._form === FORMS.small; }
 
-  // The page always opens on the display's own player.
+  // The player controlled at the moment.
+  get _entity() { return music.picked || this._config?.entity; }
+
   _reset() {
     clearTimeout(this._tick);
     clearTimeout(this._hold);
-    this._entity = this._config?.entity;
-    this._tab = ""; // the first one
+    this._shown = ""; // the player drawn last
     this._first = 0; // the first speaker shown
     this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
     this._from = 0;
@@ -2615,8 +2630,28 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._update();
   }
 
-  connectedCallback() { this._update(); }
-  disconnectedCallback() { this._reset(); }
+  connectedCallback() {
+    music.cards.add(this);
+    this._open = false;
+    if (this._config?.panel) for (const type of ["location-changed", "hashchange", "popstate"]) window.addEventListener(type, this._follow);
+    this._follow();
+  }
+  // The page always opens on the display's own player.
+  disconnectedCallback() {
+    music.cards.delete(this);
+    for (const type of ["location-changed", "hashchange", "popstate"]) window.removeEventListener(type, this._follow);
+    if (!this._config?.panel) music.picked = "";
+    this._reset();
+  }
+
+  // A pop-up's card stays on the page while it is closed. It then does nothing, and starts afresh each time it opens.
+  _follow = () => {
+    const panel = this._config?.panel, open = !panel || location.hash === MUSIC_PANELS[panel]?.hash;
+    if (open === this._open) return;
+    this._open = open;
+    if (panel) this._reset();
+    this._update();
+  };
 
   _stateOf(entity) { return this._hass?.states[entity]; }
   get _state() { return this._stateOf(this._entity); }
@@ -2650,10 +2685,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // Draws a part of the page again when something other than a volume changed in it; volumes are only written.
   _update() {
     clearTimeout(this._tick);
-    if (!this._hass || !this._config || !this.isConnected) return;
+    if (!this._hass || !this._config || !this.isConnected || !this._open) return;
     const now = Date.now(), players = this._players(), ids = [this._config.entity, ...players.map((x) => x.entity)];
-    if (!ids.includes(this._entity)) this._control(this._config.entity, false); // no longer offered
-    const s = this._state, a = s?.attributes || {}, real = musicKind(s);
+    if (!ids.includes(this._entity)) music.picked = ""; // no longer offered
+    if (this._shown !== this._entity) { this._shown = this._entity; this._until = 0; this._failed = false; }
+    const real = musicKind(this._state);
     if (real === "playing" || real === "unavailable") { this._until = 0; this._failed = false; }
     else if (this._until && now >= this._until) { this._until = 0; this._failed = true; }
     for (const [id, v] of this._volumes) if (now >= v.until) this._volumes.delete(id);
@@ -2662,13 +2698,18 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
     }
     if (this._tapped && now >= this._tapped.until) this._tapped = null;
-    const online = this._hass.connected !== false, panels = [this._config.favorites?.length && "favorites", players.length && "speakers"].filter(Boolean);
-    const tabs = this._small && panels.length ? ["now", ...panels] : panels, tab = tabs.includes(this._tab) ? this._tab : tabs[0];
-    this._part("tabs", this._tabs, { tabs, tab }, (v) => this._drawTabs(v));
-    this._main.classList.toggle("split", panels.length > 0 && !this._small);
-    this._now.hidden = this._small && !!tab && tab !== "now";
-    this._side.hidden = this._right.hidden = !tab || tab === "now";
+    const online = this._hass.connected !== false, panel = this._config.panel;
+    if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
+    if (panel === "favorites" && this._config.favorites?.length) this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
+    if (!panel) this._updatePage(players, online, real);
+    this._writeVolumes();
+    const next = [this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
+  }
 
+  _updatePage(players, online, real) {
+    const s = this._state, a = s?.attributes || {};
+    this._part("bar", this._bar, [this._config.favorites?.length && "favorites", players.length && "speakers"].filter(Boolean), (v) => this._drawBar(v));
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
@@ -2678,11 +2719,6 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number",
     }, (v) => this._drawNow(v));
-    if (tab === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
-    if (tab === "favorites") this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
-    this._writeVolumes();
-    const next = [this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
-    if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
   _part(key, box, view, draw) {
@@ -2693,10 +2729,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     draw(view);
   }
 
-  _drawTabs(v) {
-    this._tabs.hidden = v.tabs.length < 2;
-    const words = { now: "Playing", favorites: "Favourites", speakers: "Speakers" };
-    if (v.tabs.length > 1) for (const tab of v.tabs) this._button(this._tabs, words[tab], tab === v.tab ? "" : "second", true, () => { this._tab = tab; this._update(); }).setAttribute("aria-pressed", tab === v.tab);
+  _drawBar(panels) {
+    this._bar.hidden = !panels.length;
+    for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => {
+      history.pushState(null, "", MUSIC_PANELS[panel].hash);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); // how Home Assistant says so itself
+    });
   }
 
   _drawNow(v) {
@@ -2738,7 +2776,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   _writeVolumes() {
-    for (const box of this._main.querySelectorAll("[data-volume]")) {
+    for (const box of this.shadowRoot.querySelectorAll("[data-volume]")) {
       const id = box.dataset.volume, a = this._stateOf(id)?.attributes || {}, chosen = this._volumes.get(id);
       box.textContent = a.is_volume_muted && !chosen ? "Muted" : `${box.dataset.word}${Math.round(100 * (chosen?.level ?? a.volume_level ?? 0))}%`;
     }
@@ -2776,11 +2814,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // While a group plays, play, pause and skip on one of its members act on all of it. Only then does a member list the others.
   _wholeGroup() { return !this._isGroup(this._entity) && (this._state?.attributes.group_members?.length || 0) > 1; }
 
-  _control(entity, draw = true) {
-    this._entity = entity;
-    this._until = 0;
-    this._failed = false;
-    if (draw) this._update();
+  _control(entity) {
+    music.picked = entity === this._config.entity ? "" : entity;
+    for (const card of music.cards) card._update();
   }
 
   _speakers(players, online) {

@@ -142,8 +142,9 @@ const DEFAULT_CONFIG = {
     climate: { enabled: false, entity: "" },
     weather: { enabled: false, entity: "" },
     calendar: { enabled: false, entities: [], source: "dashboard", ks_entity: "", ks_view: "Week" }, // ks_entity: its "Calendar view" select; ks_view: Day, Week, Month or Schedule
-    // entities: the timer helpers, each { entity, name }; entity: the first of them, which is the only one v0.7.0 and older know
-    timer: { enabled: false, source: "dashboard", entity: "", entities: [], presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
+    // entities: the timer helpers, each { entity, name }; entity: the first of them, which is the only one v0.7.0 and older know;
+    // alert_player: the media player that Stop on "Time's up" also stops
+    timer: { enabled: false, source: "dashboard", entity: "", entities: [], alert_player: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -2061,6 +2062,7 @@ function timerView(cfg, base, pal) {
   const timers = pageTimers(cfg);
   if (timers.length) {
     const own = { type: "custom:shared-display-timer-card", entities: timers.map((x) => ({ entity: x.entity, ...(x.name ? { name: x.name } : {}) })), presets: t.presets, device: cfg.device, palette: pal, no_navbar: !!cfg.navbar.hide };
+    if (/^media_player\./.test(t.alert_player)) own.alert_player = t.alert_player;
     return fullScreenView(cfg, base, { path: PAGE_META.timer.path, title: "Timer", card: own });
   }
   const card = {
@@ -2076,7 +2078,7 @@ function timerView(cfg, base, pal) {
   return fullScreenView(cfg, base, { path: PAGE_META.timer.path, title: "Timer", card });
 }
 
-/* ---- The Timer page with timer helpers: our own card. Home Assistant runs the timers; this only draws, starts, pauses and cancels them ---- */
+/* ---- The Timer page with timer helpers: our own card. Home Assistant runs the timers; this only draws, starts, pauses and cancels them, and can stop the alert ---- */
 
 // A length as Home Assistant writes it ("0:05:00"), in seconds.
 const hmsSeconds = (text) => {
@@ -2110,6 +2112,7 @@ export const presetSeconds = (presets) => {
 };
 const MAX_TIMER = 24 * 3600;
 const DONE_MS = 60000; // how long "Time's up" stays
+const GUARD_MS = 1000; // taps on "Time's up" ignored at first: they were meant for Pause or Cancel, and the alert may not have started yet
 const WAIT_MS = 2000; // how long the quick-start buttons wait for Home Assistant to confirm a start
 
 // What a timer is doing: "running", "paused", "done" (it ended while this page watched), "idle" or "unavailable".
@@ -2149,7 +2152,7 @@ const timerCardCss = (pal, f, noNavbar) => {
     `.actions button { padding: 0 ${vh(f.gap)}; min-width: ${vh(f.read * 4.6)}; ${small ? "" : `height: ${vh(Math.max(11, f.touch))};`} }`,
     `.track { position: absolute; left: 0; right: 0; bottom: 0; height: ${vh(1.5)}; background: ${pal.track}; }`,
     `.fill { height: 100%; background: ${pal.mark || pal.accent}; }`,
-    // small screen, an hour or more: the name, length and state on one line above the countdown, which needs the width
+    // small screen, an hour or more or "Time's up": the name, length and state on one line above the countdown, which needs the width
     ...(small ? [
       ".timers:not(.one) .long { grid-template-columns: 1fr auto; row-gap: 0; align-content: center; }",
       ".timers:not(.one) .long .info { display: flex; gap: 0.35em; }",
@@ -2167,7 +2170,11 @@ const timerCardCss = (pal, f, noNavbar) => {
     ".one .done .state { display: none; }",
     `.one .actions { flex-direction: row; }`,
     ".one .actions button { flex: 1; }",
-    `.timer.done { ${fill(pal.accent, ink)} }`,
+    `.timer.done { ${fill(pal.accent, ink)} cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }`,
+    ...pressedCss(".timer.done", ink, ".timer.done.ready:active"),
+    `.timer.done button { ${fill(ink, pal.accent)} ${small ? "" : `${size(f.timer * 0.75)} min-width: ${vh(28)}; height: ${vh(15)};`} }`,
+    ...(small ? [] : [`.one .done button { ${size(f.timer)} height: ${vh(18)}; }`]),
+    `.timer.done button::after { background: ${pal.accent} !important; }`,
     ".timer.unavailable .count { opacity: 0.4; }",
     // a length of your own
     `.pick { flex: 1; display: grid; grid-template-rows: auto 1fr 1fr; gap: ${gap}; }`,
@@ -2237,7 +2244,9 @@ class SharedDisplayTimerCard extends HTMLElement {
   _update() {
     clearTimeout(this._tick);
     if (!this._hass || !this._config || !this.isConnected) return;
-    const now = Date.now(), rows = this._rows(now), shown = rows.filter((r) => r.kind !== "idle"), free = !!freeTimer(rows);
+    const now = Date.now(), rows = this._rows(now), shown = rows.filter((r) => r.kind !== "idle");
+    // two panels fill a small screen, so there the quick-start buttons wait until Stop has cleared one
+    const free = !!freeTimer(rows) && !(this._form === FORMS.small && shown.length >= this._form.timers.count.length);
     const online = this._hass.connected !== false;
     if (!free) this._picked = null;
     const drawn = JSON.stringify([online, free, this._picked, shown.map((r) => [r.entity, r.name, r.kind, r.state?.attributes?.duration])]);
@@ -2278,10 +2287,17 @@ class SharedDisplayTimerCard extends HTMLElement {
       // beside the name and the buttons, words and lengths of an hour or more need smaller characters, but never below `glance`
       const long = r.kind === "done" ? 0.75 : { 7: 0.83, 8: 0.72 }[timerText(length).length] || 1;
       time.style.fontSize = vh(shown.length === 1 ? count : Math.max(this._form.glance, count * long));
-      if (ticking && length >= 3600) row.classList.add("long");
-      if (!ticking) continue;
+      if ((ticking && length >= 3600) || r.kind === "done") row.classList.add("long");
+      if (r.kind === "unavailable") continue;
       const actions = this._el("div", "actions", "", row);
-      const act = (label, service, cls) => this._button(actions, label, cls, online, () => this._call(service, r.entity)).setAttribute("aria-label", `${label} ${r.name}`);
+      if (r.kind === "done") {
+        // the whole panel stops the alert; a tap on the button reaches the panel too
+        const ready = online || !this._config.alert_player;
+        this._button(actions, "Stop", "", ready, () => {}).setAttribute("aria-label", `Stop ${r.name}`);
+        if (ready) { row.classList.add("ready"); row.addEventListener("click", () => this._stop(r.entity)); }
+        continue;
+      }
+      const act = (label, service, cls) => this._button(actions, label, cls, online, () => this._call("timer", service, r.entity)).setAttribute("aria-label", `${label} ${r.name}`);
       if (r.kind === "running") act("Pause", "pause", "");
       else act("Resume", "start", "");
       act("Cancel", "cancel", "second");
@@ -2321,16 +2337,30 @@ class SharedDisplayTimerCard extends HTMLElement {
     if (!entity) return;
     this._starting = entity;
     this._startingUntil = now + WAIT_MS;
-    this._call("start", entity, { duration: seconds });
+    this._call("timer", "start", entity, { duration: seconds });
+  }
+
+  // Clears "Time's up" on this display and stops the alert player. The player is always asked: its state can be half a minute old. If that
+  // fails the message comes back for the rest of its time, so the tap can be repeated.
+  async _stop(entity) {
+    const ended = this._done[entity];
+    if (!ended || Date.now() - ended < GUARD_MS) return;
+    delete this._done[entity];
+    this._update();
+    const player = this._config.alert_player;
+    if (!player || (await this._call("media_player", "media_stop", player))) return;
+    if (this._hass.states[entity]?.state === "idle" && !this._done[entity]) { this._done[entity] = ended; this._update(); }
   }
 
   // Home Assistant shows its own message when an action fails.
-  async _call(service, entity_id, data = {}) {
+  async _call(domain, service, entity_id, data = {}) {
     try {
-      await this._hass.callService("timer", service, data, { entity_id });
+      await this._hass.callService(domain, service, data, { entity_id });
+      return true;
     } catch (e) {
-      this._starting = "";
-      console.warn(`Shared Display: timer.${service} failed`, e);
+      if (domain === "timer") this._starting = "";
+      console.warn(`Shared Display: ${domain}.${service} failed`, e);
+      return false;
     }
   }
 
@@ -3484,6 +3514,16 @@ class SharedDisplayEditor extends HTMLElement {
     this._el("p", "note", "Create them under Settings > Devices & services > Helpers, with Restore turned on so they survive a restart of Home Assistant.", body);
     this._list(body, t.entities, [{ name: "entity", label: "Timer helper", selector: { entity: { domain: "timer" } } }, { name: "name", label: "Name on the display (optional)", selector: { text: {} } }], "Add timer helper", { entity: "", name: "" }, max);
     this._el("p", "note", "This page makes no sound. For an alert, create an automation in Home Assistant that runs when a timer finishes.", body);
+    if (t.entities.length) {
+      // 4096: the players that can be stopped
+      this._form(
+        body,
+        [{ name: "alert_player", label: "Alert player (optional)", selector: { entity: { filter: { domain: "media_player", supported_features: [4096] } } } }],
+        t,
+        (v) => this._change((c) => (c.pages.timer.alert_player = v.alert_player || ""))
+      );
+      this._el("p", "note", "The player your automation uses for the alert. Stop on \"Time's up\" then also stops whatever it is playing. Without one, Stop only clears the message on that display.", body);
+    }
     this._el("p", "note", "Without helpers, the page uses the Simple Timer Card: timers stay in this browser, and voice timers (Google, Voice PE) appear by themselves. With helpers, voice timers are not shown.", body);
   }
 

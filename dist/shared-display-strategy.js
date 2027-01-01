@@ -803,7 +803,7 @@ const pressedCss = (sel, color, active = `${sel}:active`) => [
 // Unavailable: only the icon is faded (Bubble Card fades the whole card), so the name and "Unavailable" stay readable.
 const unavailableCss = `ha-card.is-unavailable${OWN} { opacity: 1 !important; }\n.is-unavailable .bubble-icon { opacity: 0.4 !important; }\n` +
   // the cover (see unavailableCover) lies over the whole tile and takes no space; it only takes touches itself, so without it the tile works as usual
-  `.bubble-sub-button-container { position: absolute !important; inset: 0 !important; margin: 0 !important; z-index: 3; pointer-events: none !important; }\n` +
+  `.bubble-sub-button-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; align-self: stretch !important; margin: 0 !important; z-index: 3; pointer-events: none !important; }\n` +
   `.bubble-sub-button-container .bubble-sub-button-group { position: static !important; }\n` +
   `.bubble-sub-button.unavailable-cover { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; min-width: 0 !important; padding: 0 !important; opacity: 0 !important; pointer-events: auto !important; }`;
 // While a tile's entity is unavailable, an invisible sub-button covers the tile: tap does nothing, hold opens the details. Bubble Card

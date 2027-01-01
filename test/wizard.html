@@ -358,5 +358,14 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   e._config.navbar.hide=true; at("pages"); ok("With the navbar hidden there are no conditions to set or fix", !box("Calendar") && !e._validate("navbar") && !e._validate("pages")); }
 { const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"});
   e._step=e._steps().indexOf("background"); e._render(); ok("The background step no longer offers labels under the navbar icons", ![...e.querySelectorAll("ha-form")].some(f=>f.schema.some(x=>x.name==="show_labels"))); }
+{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"}); e._config.pages.timer.enabled=true; e._step=e._steps().indexOf("timer"); e._render();
+  const t=()=>e._config.pages.timer, add=()=>[...e.querySelectorAll("button")].find(b=>b.textContent==="Add timer helper");
+  ok("Timer: says that timers run in Home Assistant, where to create helpers, and that the page makes no sound", ["run in Home Assistant","Restore turned on","makes no sound"].every(x=>e.textContent.includes(x)) && e._validate("timer")==="");
+  add().click(); const blank=e._validate("timer"); t().entities[0]={entity:"timer.a",name:"Timer 1"}; e._change(()=>{},true);
+  ok("Timer: a blank row is refused; the first helper is also saved where v0.7.0 looks for it", !!blank && e._validate("timer")==="" && t().entity==="timer.a");
+  add().click(); t().entities[1]={entity:"timer.a",name:""}; const twice=e._validate("timer"); t().entities[1].entity="timer.b"; e._change(()=>{},true); add().click();
+  ok("Timer: the same helper twice is refused, and three is the most", !!twice && t().entities.length===3 && !add());
+  [...e.querySelectorAll("button")].filter(b=>b.textContent==="Remove").forEach(()=>[...e.querySelectorAll("button")].find(b=>b.textContent==="Remove").click());
+  ok("Timer: removing them all goes back to a page without helpers", t().entities.length===0 && t().entity===""); e.remove(); }
 document.getElementById("out").textContent=res.join("\n");
 </script>

@@ -2745,6 +2745,7 @@ class SharedDisplayEditor extends HTMLElement {
     mutator(this._config);
     const h = this._config.pages.home;
     if (h.screens && h.screens.length) { h.layout = h.screens[0].layout; h.quick_buttons = h.screens[0].quick_buttons; } // layout and quick_buttons mirror the first home screen
+    mirrorTimer(this._config.pages.timer);
     this._emit();
     if (rerender) this._render();
   }
@@ -2789,6 +2790,11 @@ class SharedDisplayEditor extends HTMLElement {
     if (id === "climate" && !c.pages.climate.entity) return "Choose your climate entity.";
     if (id === "weather" && !(c.pages.weather.entity || c.pages.home.weather)) return "Choose a weather entity.";
     if (id === "calendar" && !c.pages.calendar.entities.some((x) => (typeof x === "string" ? x : x.entity))) return "Add at least one calendar.";
+    if (id === "timer" && !ksChosen(c, "timer")) {
+      const ids = c.pages.timer.entities.map((x) => x.entity);
+      if (ids.some((x) => !x)) return "Choose a timer helper for each row, or remove it.";
+      if (new Set(ids).size < ids.length) return "Each timer helper can only be listed once.";
+    }
     if (id === "shopping" && !c.pages.shopping.entity) return "Choose a list.";
     return "";
   }
@@ -2933,7 +2939,7 @@ class SharedDisplayEditor extends HTMLElement {
       const row = this._el("div", "dep", undefined, body);
       const left = this._el("div", "", undefined, row);
       this._el("div", "n", g.name, left);
-      this._el("div", "d", "Used by: " + [...g.pages].map((p) => (PAGE_INFO[p] ? PAGE_INFO[p].title : p === "lights" ? "Lights page" : "Home tiles")).join(", "), left);
+      this._el("div", "d", "Used by: " + [...g.pages].filter((p) => p !== "timers").map((p) => (p === "timer" && !g.pages.has("timers") ? "Timer (without timer helpers)" : PAGE_INFO[p] ? PAGE_INFO[p].title : p === "lights" ? "Lights page" : "Home tiles")).join(", "), left);
       if (wrong) this._el("div", "d", wrong.wrong.charAt(0).toUpperCase() + wrong.wrong.slice(1) + ".", left);
       const right = this._el("div", "status", undefined, row);
       if (!ok && g.repo) {
@@ -3473,13 +3479,12 @@ class SharedDisplayEditor extends HTMLElement {
       this._el("p", "note", "The navbar button opens the Timers view built into Kiosk Satellite (a ks://timers link). Voice timers appear there. It needs the navbar, so it is not available if you hide the navbar.", body);
       return;
     }
-    this._form(
-      body,
-      [{ name: "entity", label: "Timer helper (optional)", selector: { entity: { domain: "timer" } } }],
-      this._config.pages.timer,
-      (v) => this._change((c) => (c.pages.timer.entity = v.entity || ""))
-    );
-    this._el("p", "note", "Timers set by voice (Google, Voice PE) appear here automatically. Add a timer helper if you also want to see one from Settings > Helpers. The page has 1, 5, 10 and 15 minute start buttons.", body);
+    const t = this._config.pages.timer, max = Math.max(...Object.values(FORMS).map((f) => f.timers.count.length));
+    this._el("p", "note", `Add timer helpers, one for each timer that can run at the same time. The timers then run in Home Assistant: every display shows the same ones, and they keep going when a page is reloaded. A tablet shows up to ${FORMS.tablet.timers.count.length}, a small screen the first ${FORMS.small.timers.count.length}.`, body);
+    this._el("p", "note", "Create them under Settings > Devices & services > Helpers, with Restore turned on so they survive a restart of Home Assistant.", body);
+    this._list(body, t.entities, [{ name: "entity", label: "Timer helper", selector: { entity: { domain: "timer" } } }, { name: "name", label: "Name on the display (optional)", selector: { text: {} } }], "Add timer helper", { entity: "", name: "" }, max);
+    this._el("p", "note", "This page makes no sound. For an alert, create an automation in Home Assistant that runs when a timer finishes.", body);
+    this._el("p", "note", "Without helpers, the page uses the Simple Timer Card: timers stay in this browser, and voice timers (Google, Voice PE) appear by themselves. With helpers, voice timers are not shown.", body);
   }
 
   _step_shopping(body) {

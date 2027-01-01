@@ -256,11 +256,11 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("With Kiosk Satellite on, the step lists Kiosk Satellite shortcuts with an Add shortcut button", e.textContent.includes("Kiosk Satellite shortcuts") && [...e.querySelectorAll("button")].some(b=>b.textContent==="Add shortcut") && e.querySelectorAll(".cardbox").length===0);
   [...e.querySelectorAll("button")].find(b=>b.textContent==="Add shortcut").click();
   const f=()=>e.querySelector(".cardbox ha-form"); const names=()=>f().schema.map(x=>x.name).join();
-  ok("Add shortcut makes a box starting on Calendar, with the view, label and icon", e.querySelectorAll(".cardbox").length===1 && e._config.navbar.shortcuts[0].view==="calendar" && names()==="view,name,icon" && f().schema[0].selector.select.options.length===7);
+  ok("Add shortcut makes a box starting on Calendar, with the view and icon", e.querySelectorAll(".cardbox").length===1 && e._config.navbar.shortcuts[0].view==="calendar" && names()==="view,icon" && f().schema[0].selector.select.options.length===7);
   f().dispatchEvent(new CustomEvent("value-changed",{detail:{value:{...f().data,view:"cameras"}}}));
-  ok("The Camera view choice adds a camera view dropdown by name, starting on the first view", names()==="view,shortcut_view,name,icon" && f().schema[1].selector.select.options.map(o=>o.label).sort().join()==="Garden,TEMP" && e._config.navbar.shortcuts[0].shortcut_view.startsWith("button.k_show_"));
-  f().dispatchEvent(new CustomEvent("value-changed",{detail:{value:{...f().data,view:"alarms",name:"Alarms"}}}));
-  ok("Another view drops the camera choice and keeps the label", names()==="view,name,icon" && e._config.navbar.shortcuts[0].view==="alarms" && !("shortcut_view" in e._config.navbar.shortcuts[0]) && e._config.navbar.shortcuts[0].name==="Alarms");
+  ok("The Camera view choice adds a camera view dropdown by name, starting on the first view", names()==="view,shortcut_view,icon" && f().schema[1].selector.select.options.map(o=>o.label).sort().join()==="Garden,TEMP" && e._config.navbar.shortcuts[0].shortcut_view.startsWith("button.k_show_"));
+  f().dispatchEvent(new CustomEvent("value-changed",{detail:{value:{...f().data,view:"alarms",icon:"mdi:bell"}}}));
+  ok("Another view drops the camera choice and keeps the icon", names()==="view,icon" && e._config.navbar.shortcuts[0].view==="alarms" && !("shortcut_view" in e._config.navbar.shortcuts[0]) && e._config.navbar.shortcuts[0].icon==="mdi:bell");
   [...e.querySelectorAll("button")].find(b=>b.textContent==="Add shortcut").click();
   ok("Shortcuts can be added more than once, and each can be removed", e.querySelectorAll(".cardbox").length===2 && ([...e.querySelectorAll(".cardbox")[0].querySelectorAll("button")].find(b=>b.textContent==="Remove").click(), e._config.navbar.shortcuts.length===1 && e.querySelectorAll(".cardbox").length===1 && e._config.navbar.shortcuts[0].view==="calendar"));
   e._step=e._steps().indexOf("review"); e._render();
@@ -356,5 +356,7 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   send(form(box("Shortcut 2"),"show_when"),{show_when:"state"}); ok("A shortcut can have one too", e._config.navbar.shortcuts[1].visibility.length===1 && !e._config.navbar.shortcuts[0].visibility && e._validate("navbar").startsWith("Shortcut 2: "));
   const lf=()=>[...e.querySelectorAll("ha-form")].find(f=>!f.closest(".cardbox") && f.schema.some(x=>x.name==="show_when")); send(lf(),{show_when:"users"}); ok("and so can the light button", e._config.navbar.light_visibility[0].condition==="user");
   e._config.navbar.hide=true; at("pages"); ok("With the navbar hidden there are no conditions to set or fix", !box("Calendar") && !e._validate("navbar") && !e._validate("pages")); }
+{ const e=document.createElement("shared-display-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:shared-display-setup-card"});
+  e._step=e._steps().indexOf("background"); e._render(); ok("The background step no longer offers labels under the navbar icons", ![...e.querySelectorAll("ha-form")].some(f=>f.schema.some(x=>x.name==="show_labels"))); }
 document.getElementById("out").textContent=res.join("\n");
 </script>

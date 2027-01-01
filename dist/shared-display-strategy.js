@@ -745,7 +745,7 @@ const lightGradient = (css, textHex) => {
 // The dark set is the palette itself. `mark` is the accent where it is drawn on a panel (the selected navbar icon, lines and progress bars), and
 // `ink2` the text on accent2. In the light set the panels are nearly white, the text is the dark ink, and `mark` is dark enough to see (3:1).
 export function paletteFor(pal, light) {
-  if (!light) return { ...pal, mark: pal.accent, ink2: pal.ink };
+  if (!light) return { ...pal, mark: pal.accent, ink2: inkOn(pal, pal.accent2) };
   const track = mixHex(pal.accent, "#FFFFFF", 0.85);
   const reads = hexRgb(pal.ink) && contrastRatio(hexRgb(pal.ink), hexRgb(track)) >= 4.5;
   const text = reads ? pal.ink : "#0A0A0A";
@@ -787,9 +787,9 @@ const tileText = (size, pal) => `font-size: ${vh(size)} !important; font-weight:
 /* ---- States: on, off, unavailable and pressed look the same on every card, and a state is always written in words too ---- */
 // What counts as "on" for a tile without a slider. Our own list: Bubble Card counts both `locked` and `unlocked` as on.
 const ON_STATES = ["on", "open", "opening", "closing", "unlocked", "unlocking", "cleaning", "mowing", "active"];
-// Text on the accent colour: the palette's ink, or black or white if a chosen ink does not read on it.
-const inkOn = (pal) => {
-  const a = hexRgb(pal.accent), ink = hexRgb(pal.ink);
+// Text on the accent colour (or another one): the palette's ink, or black or white if the ink does not read on it.
+const inkOn = (pal, on = pal.accent) => {
+  const a = hexRgb(on), ink = hexRgb(pal.ink);
   if (!a || (ink && contrastRatio(ink, a) >= 4.5)) return pal.ink;
   return contrastRatio([0, 0, 0], a) >= 4.5 ? "#000000" : "#FFFFFF";
 };
@@ -1704,6 +1704,7 @@ function shoppingView(cfg, base) {
 // chosen background. While no timer runs, the quick-start buttons fill the screen.
 const timerCss = (palette, f, noNavbar) => {
   const pal = { ...DEFAULT_PALETTE, ...palette };
+  const ink2 = pal.ink2 || pal.ink; // text on the secondary buttons
   const text = (n) => `font-size: ${vh(Math.max(n, f.read))} !important;`; // never smaller than `read`
   const height = (n) => `height: ${vh(Math.max(n, f.touch))} !important; min-height: ${vh(Math.max(n, f.touch))} !important;`; // never smaller than `touch`
   const gap = vh(f.gap), inner = vh(f.inner), r = `border-radius: ${BLOCK_RADIUS} !important;`, pill = `border-radius: ${PILL} !important;`;
@@ -1715,7 +1716,7 @@ const timerCss = (palette, f, noNavbar) => {
     `${sel} input.text-input { grid-column: 2 !important; grid-row: 1 !important; align-self: end !important; width: 100% !important; box-sizing: border-box !important; ${text(4)} height: ${vh(Math.max(11, f.touch))} !important; background: ${pal.track} !important; color: ${pal.text} !important; border: none !important; }`,
     `${sel} .picker-actions { grid-column: 2 !important; grid-row: 2 !important; align-self: start !important; display: flex !important; gap: ${inner} !important; margin: 0 !important; }`,
     `${sel} .btn { background: ${pal.accent} !important; color: ${pal.ink} !important; border: none !important; }`,
-    `${sel} .btn.btn-ghost { background: ${pal.accent2} !important;${pal.light ? ` color: ${pal.ink2} !important;` : ""} }`,
+    `${sel} .btn.btn-ghost { background: ${pal.accent2} !important;${pal.light || ink2 !== pal.ink ? ` color: ${ink2} !important;` : ""} }`,
     `${sel} .picker-actions .btn { flex: 1 !important; ${height(14)} ${text(4.5)} ${r} }`,
     `${sel} .buttons-grid .btn { ${height(11)} ${text(4)} }`,
     `${sel} .display { ${text(13)} }`,
@@ -1734,7 +1735,7 @@ const timerCss = (palette, f, noNavbar) => {
     `ha-card .nt-h .btn { ${text(f.timer)} font-weight: 600 !important; height: auto !important; min-height: ${vh(f.touch)} !important; padding: 0 !important; ${r} justify-content: center !important; }`,
     "ha-card .nt-h .btn.btn-ghost { grid-column: span 2 !important; }",
     `ha-card .nt-h .btn.btn-preset, ha-card .header-actions .btn.btn-preset { background: ${pal.accent} !important; color: ${pal.ink} !important; border: none !important; }`,
-    `ha-card .nt-h .btn.btn-ghost, ha-card .header-actions .btn.btn-ghost { background: ${pal.accent2} !important; color: ${pal.ink2 || pal.ink} !important; border: none !important; }`,
+    `ha-card .nt-h .btn.btn-ghost, ha-card .header-actions .btn.btn-ghost { background: ${pal.accent2} !important; color: ${ink2} !important; border: none !important; }`,
     // timers are running: a row of smaller quick-start buttons above the list, without the "Active Timers" heading
     `ha-card .active-head { flex-direction: column !important; align-items: stretch !important; gap: ${inner} !important; height: auto !important; padding: 0 !important; }`,
     "ha-card .active-head h4 { display: none !important; }",
@@ -1760,6 +1761,7 @@ const timerCss = (palette, f, noNavbar) => {
     `ha-card li.item.bar .chip { ${text(4.2)} min-height: ${vh(Math.max(11, f.touch))} !important; padding: 0 ${gap} !important; ${pill} background: ${pal.light ? pal.track : "rgba(0, 0, 0, 0.3)"} !important; }`,
     "ha-card .btn { position: relative !important; overflow: hidden !important; }",
     ...pressedCss("ha-card .btn", pal.ink),
+    ...(ink2 === pal.ink ? [] : [`ha-card .btn.btn-ghost::after { background: ${ink2} !important; }`]),
     ...picker("ha-card .card.expanded .picker"),
     ...picker("ha-card .card-show .active-picker"),
     "",

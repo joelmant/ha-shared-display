@@ -2526,10 +2526,10 @@ export const musicArt = (state) => {
   const a = state?.attributes || {};
   return [a.entity_picture_local, a.entity_picture].find((url) => typeof url === "string" && url.startsWith("/api/")) || "";
 };
-// What the page shows: "queue" with more than one song to go through, "radio" for a station on its own, or "single" for everything else.
+// What the page shows: "queue" with more than one song to go through (or just one left of them, see _loadQueue), "radio" for a station on its own, or "single" for everything else.
 export const musicMode = (state, queue) => {
   const a = state?.attributes || {};
-  if (a.active_queue && queue?.total > 1) return "queue";
+  if (a.active_queue && (queue?.total > 1 || queue?.kept)) return "queue";
   return /:\/\/radio\//.test(a.media_content_id) ? "radio" : "single"; // Home Assistant calls a station "music" too, so only its address tells
 };
 const webOrigin = (url) => {
@@ -3179,7 +3179,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
       const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
-      q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs };
+      // Repeat takes the songs that Autoplay added out of the queue. If only the current one is left, its list stays until another song plays
+      const last = q.data, id = x.current_item?.queue_item_id, kept = x.items === 1 && !!id && last?.id === id && (last.total > 1 || last.kept);
+      q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs, id, kept };
       if (limit && ahead && !songs.length) this._ahead = 0; // it became shorter
     } catch (e) {
       console.warn("Shared Display: the queue could not be read", e);
@@ -3192,7 +3194,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _songs(real, online) {
     const d = this._queue.data, size = this._form.music.items;
-    return d && d.total > 1 ? { ...d, size, online, real, jump: this._queue.jump && { id: this._queue.jump.id, words: this._queue.jump.words }, ready: online && !this._queue.jump?.busy && !this._empty(this._entity) && this._can(this._entity, "next"), more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
+    return d && (d.total > 1 || d.kept) ? { ...d, size, online, real, jump: this._queue.jump && { id: this._queue.jump.id, words: this._queue.jump.words }, ready: online && !this._queue.jump?.busy && !this._empty(this._entity) && this._can(this._entity, "next"), more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
   }
 
   _drawQueue(v) {

@@ -2487,6 +2487,7 @@ const ENQUEUE = {
   replace: ["Replace the queue", "mdi:playlist-remove", "Tap: replace the queue"],
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
+const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
@@ -2603,7 +2604,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.item .name, .item .sub { display: block; ${line} }`,
     ".item .sub { font-weight: 400; }",
     ".item .name:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }",
-    `.entry { box-sizing: border-box; min-width: 0; display: flex; align-items: center; border-radius: ${BLOCK_RADIUS}; overflow: hidden; font-weight: 600; }`, // a song in the queue isn't a button
+    `.entry { box-sizing: border-box; min-width: 0; display: flex; align-items: center; border-radius: ${BLOCK_RADIUS}; overflow: hidden; font-weight: 600; }`, // a song in the queue; the current one isn't a button
     ".entry span:not(.name, .sub) { display: flex; }",
     `.entry.current { box-shadow: inset 1vh 0 ${pal.accent}; }`,
     // its menu, and what a tap does
@@ -2659,7 +2660,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
     this._from = 0;
     this._library = new Map(); // "kind from": { items, more } or { failed }, read again each time the page opens
-    this._queue = { entity: "", data: null }; // see _readQueue
+    this._queue = { entity: "", data: null }; // see _readQueue; its jump: the song just tapped, see _jump
     this._ahead = 0; // how many songs after the current one the part of the queue shown starts
     this._back = 0; // when it goes back to the current song
     this._menu = null; // the favourite whose menu is open
@@ -2749,6 +2750,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     }
     if (this._tapped && now >= this._tapped.until) this._tapped = null;
     if (this._back && now >= this._back) this._back = this._ahead = 0;
+    if (this._landed(now, real)) return this._goTo(""); // a small screen: back to what is playing
     const online = this._hass.connected !== false, panel = this._config.panel;
     if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
     if (panel === "modify") this._part("side", this._side, this._modify(players, online), (v) => this._drawModify(v));
@@ -2757,7 +2759,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     if (!panel) this._updatePage(players, online, real);
     this._writeVolumes();
-    const next = [again, this._until, this._back, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    const next = [again, this._until, this._back, this._tapped?.until, this._queue.jump?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
@@ -2770,11 +2772,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
+    const jump = this._queue.jump?.busy ? { kind: "starting", title: this._queue.jump.name, artist: this._queue.jump.by, art: this._queue.jump.art, jumping: true } : {}; // not every song it passes
     this._part("now", this._now, {
       kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
-      can: a.supported_features || 0, volume: typeof a.volume_level === "number",
+      can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...jump,
     }, (v) => this._drawNow(v));
   }
 
@@ -2810,7 +2813,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
-    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && v.mode !== "radio"; // a station has nothing to skip to
+    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && !v.jumping && v.mode !== "radio"; // a station has nothing to skip to
     const controls = this._el("div", "controls", "", info);
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
@@ -2979,7 +2982,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (!done && this._changes.get(entity) === change) { Object.assign(change, { failed: true, until: Date.now() + SAID_MS }); this._update(); }
   }
 
-  /* -- The queue, to look at: Home Assistant can't jump to a song in it, move it or remove it -- */
+  /* -- The queue: to look at and jump ahead in; Home Assistant can't move or remove a song in it -- */
 
   // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
   // is paused also when the song changes and every 30 seconds; otherwise what was read last stays. Gives the time of the next read.
@@ -2988,13 +2991,13 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
     if (!a.active_queue) { q.data = null; return 0; } // nothing, or something that doesn't come from Music Assistant's queue
-    if (online && !q.busy && (q.due || turned || (live && (q.song !== song || now >= q.next)))) {
+    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && (q.song !== song || now >= q.next)))) {
       // just after a change of song the queue can still be on the one before, so it is read once more
       q.check = q.song !== song && live;
       Object.assign(q, { busy: true, due: false, song });
       this._loadQueue(q, entity);
     }
-    return live && !q.busy && online ? q.next : 0;
+    return live && !q.busy && !q.jump?.busy && online ? q.next : 0;
   }
 
   async _loadQueue(q, entity) {
@@ -3004,7 +3007,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     try {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
-      const songs = (x.queue_items || []).map(({ name, media_item: m }) => ({ name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
+      const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
       const title = this._stateOf(entity)?.attributes.media_title;
       soon = q.check && !!title && !String(x.current_item?.name || title).includes(title);
       q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs };
@@ -3020,7 +3023,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _songs(real, online) {
     const d = this._queue.data, size = this._form.music.items;
-    return d && d.total > 1 ? { ...d, size, online, real, more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
+    return d && d.total > 1 ? { ...d, size, online, real, jump: this._queue.jump && { id: this._queue.jump.id, words: this._queue.jump.words }, ready: online && !this._queue.jump?.busy && !this._empty(this._entity) && this._can(this._entity, "next"), more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
   }
 
   _drawQueue(v) {
@@ -3033,8 +3036,52 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))`;
     v.songs.forEach((x, i) => {
       const current = !v.ahead && !i, state = v.real === "playing" ? "Playing now" : MUSIC_WORDS[v.real];
-      this._lines(this._el("span", "", "", this._el("div", current ? "item entry current" : "item entry", "", rows)), x, "mdi:music", current ? [state, x.by].filter(Boolean).join(" · ") : x.by);
+      const box = current ? this._el("span", "", "", this._el("div", "item entry current", "", rows)) : this._button(rows, "", "item entry", v.ready && !!x.id, () => this._jump(x, v.index + v.ahead + i)).firstChild;
+      this._lines(box, x, "mdi:music", current ? [state, x.by].filter(Boolean).join(" · ") : v.jump?.id === x.id && x.id ? v.jump.words : x.by);
     });
+  }
+
+  // Jumps to a song further on. Home Assistant has no action for that, but Music Assistant makes one jump of quick presses of Next: each
+  // moves on at once, and only the last song is played, a second later. The song is looked up again first: the queue may have moved on.
+  async _jump(song, at) {
+    const q = this._queue, entity = this._entity, hass = this._hass;
+    if (this._held || q.jump?.busy) return;
+    const jump = (q.jump = { ...song, busy: true, words: "Starting…" }), read = async (limit, offset) => (await hass.callService("music_assistant", "get_queue", { limit, offset }, { entity_id: entity }, false, true)).response[entity];
+    this._back = 0;
+    this._update();
+    let steps = 0, there = false;
+    try {
+      const x = await read(1, at);
+      steps = x.queue_items?.[0]?.queue_item_id === song.id ? at - (x.current_index || 0) : 0;
+      for (let i = 0; i < steps; i++) if (!(await this._call("media_player", "media_next_track", entity))) break;
+      there = steps > 0 && (await read(0, 0)).current_item?.queue_item_id === song.id;
+    } catch (e) {
+      console.warn("Shared Display: could not jump in the queue", e);
+      steps = 1;
+    }
+    if (this._queue !== q) return; // the page was closed or another player chosen meanwhile
+    if (there) Object.assign(jump, { landed: Date.now(), until: Date.now() + LAND_MS });
+    else this._endJump(steps > 0);
+    this._update();
+  }
+
+  // After a jump it waits for the music: a player that was paused needs a few seconds. True when a pop-up is to close.
+  _landed(now, real) {
+    const jump = this._queue.jump;
+    if (!jump?.until || now < jump.until) return false;
+    if (!jump.busy) { this._queue.jump = null; return false; }
+    if (real !== "playing" && now < jump.landed + PLAY_MS) { jump.until = Math.min(now + LAND_MS, jump.landed + PLAY_MS); return false; }
+    this._endJump(real !== "playing");
+    return real === "playing" && this._config.panel === "queue";
+  }
+
+  // The queue is read again from the current song; after a failure the part shown stays, with the message on the song.
+  _endJump(failed) {
+    const q = this._queue;
+    q.jump = failed ? { id: q.jump.id, words: "Couldn't play", until: Date.now() + SAID_MS } : null;
+    q.due = true;
+    if (!failed) this._ahead = 0;
+    this._back = this._ahead ? Date.now() + AHEAD_MS : 0;
   }
 
   /* -- Favourites: those of the Music Assistant account Home Assistant uses -- */

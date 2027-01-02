@@ -10,7 +10,7 @@ Turn on the ones you want:
 - **Weather:** current conditions and a daily forecast.
 - **Calendar:** this week's events as a list.
 - **Timer:** quick-start buttons, custom times and a countdown you can read from across the room. With timer helpers, up to 3 timers run at once, or 2 on small screens, and every display shows the same ones.
-- **Music:** what is playing, the queue, favourites and speakers of a Music Assistant player.
+- **Music:** what is playing, the queue, favourites, search and speakers of a Music Assistant player.
 - **Shopping list:** a to-do list sized for touch.
 - **Climate:** a thermostat pop-up opened from the navbar.
 - **Lights:** up to 6 lights, or 4 on small screens, opened from the navbar's light button.
@@ -80,13 +80,21 @@ On a tablet, drag the progress bar to go forwards or back in the song. A tap on 
 
 **Queue.** Tap a song to jump to it. The songs in between are skipped, but stay in the queue. Songs can't be moved or removed here.
 
-**Autoplay.** On a tablet, the **Autoplay** button keeps the music going with more songs when the queue ends. New songs can take about 15 seconds to show.
+**Autoplay.** On a tablet, the **Autoplay** button keeps the music going with more songs when the queue ends. It is highlighted while it is on. New songs can take about 15 seconds to show.
 
 - It is Music Assistant's own setting for that player. Turning it off on a display turns it off everywhere, until it is turned on again.
 - Repeat and Autoplay exclude each other. While repeat is on, the button can't be used and the songs Autoplay added are removed, so the queue can shrink to the song that is playing. The list then stays until another song plays. Turn repeat off, and Autoplay goes back to how it was.
 - It does nothing for radio. Which songs it adds is set in Music Assistant.
 
-**Favourites.** Playlists, songs, radio, albums and artists that are favourites in Music Assistant. A tap replaces the queue, or adds to it if you turn **Favourites replace the queue** off. A radio station always plays at once. The three dots offer **Play now**, **Play next**, **Add to the queue** and **Replace the queue**.
+**Clear queue.** On a tablet, this button stops the music and empties the queue at once. That can't be undone. Music Assistant also turns shuffle off.
+
+**Favourites.** Playlists, songs, radio, albums and artists that are favourites in Music Assistant. A tap replaces the queue, or adds to its end if you turn **A tap replaces the queue** off. A radio station always plays at once. The three dots offer **Play now**, **Play next**, **Add to the queue** and **Replace the queue**.
+
+**Search.** Turn on **Search** on the wizard's Music step for a button that finds songs, artists, albums, playlists and radio. It is off to start with, and needs a screen with a keyboard, on-screen or real.
+
+- It searches when you press **Search**, not while you type. Up to 20 results of each kind are shown.
+- A tap does the same as for favourites: it replaces the queue, or adds to its end if you turn **A tap replaces the queue** off. A radio station always plays at once. The three dots offer the same choices.
+- While a record plays, a tap opens those choices instead, for favourites too.
 
 **Speakers.** Offer the players you choose, those in an area, or all of them. Each has its own volume, and can be controlled on its own. If Music Assistant allows it, **Modify** adds speakers to the player or removes them:
 
@@ -94,7 +102,12 @@ On a tablet, drag the progress bar to go forwards or back in the song. A tap on 
 - Changes last until Music Assistant restarts or the group's settings are saved.
 - Adding a speaker that is off turns it on, and perhaps the TV it belongs to. Removing one doesn't turn it off.
 
-**Cover pictures.** The cover of what is playing comes through Home Assistant. Covers of favourites and of songs in the queue don't: the display would load them straight from Music Assistant or from a music service, which then sees the display's internet address. So they show an icon until you list the addresses you allow under **Picture addresses**, such as `https://covers.example/`.
+**Cover pictures.** The cover of what is playing comes through Home Assistant. Covers of favourites, songs in the queue and search results don't. They show an icon until you fill in one or both of these:
+
+- **Music Assistant address,** such as `https://music.example`. The display then loads covers from your own Music Assistant. It must be able to open that address, and you must open Home Assistant over `https`.
+- **Picture addresses,** such as `https://covers.example/`, for covers Music Assistant can't give. The display loads those straight from the music service, which then sees the display's internet address.
+
+Music Assistant doesn't document how it names its pictures, so one of its updates can stop these covers. You would see icons in the lists while the cover of what is playing still shows.
 
 ## Device profiles
 

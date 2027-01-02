@@ -74,9 +74,17 @@ If a timer ends while Home Assistant is restarting, this automation doesn't run.
 
 The page controls one Music Assistant player through Home Assistant, so you need the **Music Assistant** integration. Choose the player on the wizard's **Music** step: one speaker, or a group player.
 
-**What is playing.** Cover, title, artist, play and pause, previous and next, and volume. A tablet shows the queue beside it; a small screen opens it with a button. A radio station or a single song fills the page, and previous and next are off for radio.
+**What is playing.** Cover, title, artist, play and pause, previous and next, shuffle, repeat, and volume. A tablet shows the queue beside it; a small screen opens it with a button. A radio station or a single song fills the page. A title or name too long for its line scrolls, unless the device is set to reduce motion. Previous, next, shuffle and repeat are off for radio.
+
+On a tablet, drag the progress bar to go forwards or back in the song. A tap on it does nothing. While the music is paused it only shows where you are.
 
 **Queue.** Tap a song to jump to it. The songs in between are skipped, but stay in the queue. Songs can't be moved or removed here.
+
+**Autoplay.** On a tablet, the **Autoplay** button keeps the music going with more songs when the queue ends. New songs can take about 15 seconds to show.
+
+- It is Music Assistant's own setting for that player. Turning it off on a display turns it off everywhere, until it is turned on again.
+- Repeat and Autoplay exclude each other. While repeat is on, the button can't be used and the songs Autoplay added are removed, so the queue can shrink to the song that is playing. The list then stays until another song plays. Turn repeat off, and Autoplay goes back to how it was.
+- It does nothing for radio. Which songs it adds is set in Music Assistant.
 
 **Favourites.** Playlists, songs, radio, albums and artists that are favourites in Music Assistant. A tap replaces the queue, or adds to it if you turn **Favourites replace the queue** off. A radio station always plays at once. The three dots offer **Play now**, **Play next**, **Add to the queue** and **Replace the queue**.
 

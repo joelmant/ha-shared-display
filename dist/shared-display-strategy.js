@@ -2597,7 +2597,7 @@ export const volumeStep = (level, up) => {
   return Math.min(20, Math.max(0, up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1)) / 20;
 };
 
-const CAN = { pause: 1, seek: 2, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
+const CAN = { pause: 1, seek: 2, volume: 4, previous: 16, next: 32, clear: 8192, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
 
 // The players to choose from, as { entity, name }. An area or "all" is read from Home Assistant each time, with unavailable players last.
 export const musicPlayers = (music, hass) => {
@@ -2641,8 +2641,6 @@ const musicCss = (pal, f, noNavbar, panel) => {
     `.copy { padding-left: ${vh(3 * f.gap)}; }`,
     `.controls { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.85))}; }`,
     `.controls button { height: ${vh(m.button)}; }`,
-    `.bar .mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
-    `.bar .mode > span { align-items: center; gap: ${inner}; }`,
     // the progress bar: thin, in a row high enough to touch
     `.seek { height: max(48px, 6vh); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: ${inner}; font-variant-numeric: tabular-nums; white-space: nowrap; }`,
     ".seek .length { text-align: right; }",
@@ -2907,7 +2905,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (this._side) this._side.hidden = !split;
     if (split) this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     const panels = [this._config.favorites?.length && "favorites", this._config.search && "search", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), auto = this._stateOf(this._autoplay), order = this._order();
-    this._part("bar", this._bar, { panels, auto: auto && !this._small && { on: (this._modes.get(this._autoplay)?.value ?? auto.state) === "on", ready: online && ["on", "off"].includes(auto.state) && !["unavailable", "off"].includes(real) && !this._empty(this._entity) && order.queued && order.repeat === "off" } }, (v) => this._drawBar(v)); // a small screen has no room for it
+    this._part("bar", this._bar, { panels, auto: auto && !this._small && { on: (this._modes.get(this._autoplay)?.value ?? auto.state) === "on", ready: online && ["on", "off"].includes(auto.state) && !["unavailable", "off"].includes(real) && !this._empty(this._entity) && order.queued && order.repeat === "off" }, clear: !this._small && this._can(this._entity, "clear") && { ready: online && real !== "unavailable" && !!this._queue.data?.total && !this._queue.jump?.busy } }, (v) => this._drawBar(v)); // a small screen has no room for these two
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
@@ -2937,16 +2935,24 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); // how Home Assistant says so itself
   }
 
-  _drawBar({ panels, auto }) {
-    this._bar.hidden = !panels.length && !auto;
-    this._bar.classList.toggle("full", panels.includes("search"));
+  _drawBar({ panels, auto, clear }) {
+    this._bar.hidden = !panels.length && !auto && !clear;
+    this._bar.classList.toggle("full", panels.includes("search") || !!clear);
     for (const panel of panels) {
       const { name, icon, hash } = MUSIC_PANELS[panel], open = () => this._goTo(hash);
       if (panel === "search" && this._small) this._iconButton(this._bar, icon, name, "second magnify", true, open); // no room for the word
       else this._button(this._bar, name, "second", true, open);
     }
     // Music Assistant doesn't take it while repeat is on
-    if (auto) this._modeButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on, auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
+    if (auto) this._button(this._bar, "Autoplay", auto.on ? "" : "second", auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).setAttribute("aria-pressed", auto.on);
+    if (clear) this._button(this._bar, "Clear queue", "second", clear.ready, () => this._clear());
+  }
+
+  // Music Assistant also stops the music, and turns shuffle off.
+  async _clear() {
+    if (this._held) return;
+    this._ahead = this._back = 0;
+    if (await this._call("media_player", "clear_playlist", this._entity)) for (const card of music.cards) { card._queue.due = true; card._update(); }
   }
 
   _drawNow(v) {

@@ -1650,10 +1650,11 @@ export function climateColors(pal) {
 }
 
 const POPUP_TOP = 3; // vh above a pop-up
+const POPUP_FREE = 56, POPUP_GAP = 8; // px that Bubble Card itself keeps free above a pop-up, and below its header
 
 // A pop-up: panel, header and close button around the cards. Bubble Card keeps these styles away from the cards inside the pop-up,
 // but the variables reach them.
-function popupCard(f, pal, c, { hash, entity, name, icon, width, cards }) {
+function popupCard(f, pal, c, { hash, entity, name, icon, width, top = vh(POPUP_TOP), cards }) {
   const touch = vh(f.touch), pad = vh(f.pad);
   const styles = [
     `.bubble-pop-up { ${inkVars(pal)} --bubble-pop-up-border-radius: ${BLOCK_RADIUS}; --bubble-pop-up-main-background-color: ${c.panel}; --bubble-pop-up-header-overlap: 0px; --bubble-pop-up-bottom-padding: 0px !important; box-shadow: none !important; }`,
@@ -1673,7 +1674,7 @@ function popupCard(f, pal, c, { hash, entity, name, icon, width, cards }) {
     "",
   ].join("\n");
   // a standalone Bubble Card pop-up (Bubble Card 3.2+): its cards live inside it, no vertical-stack needed
-  return { type: "custom:bubble-card", card_type: "pop-up", hash, ...(entity ? { entity } : { button_type: "name" }), name, icon, close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(width), margin_top_desktop: vh(POPUP_TOP), styles, cards };
+  return { type: "custom:bubble-card", card_type: "pop-up", hash, ...(entity ? { entity } : { button_type: "name" }), name, icon, close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(width), margin_top_desktop: top, styles, cards };
 }
 
 function climatePopup(cfg, hass) {
@@ -2462,7 +2463,8 @@ function musicView(cfg, base) {
   const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
   const panels = [favorites.length && "favorites", (players_from !== "list" || players.length) && "speakers"].filter(Boolean);
-  const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, cards: [{ ...card, panel }] }));
+  const top = isSmall(cfg.device) ? `calc(${vh(POPUP_TOP)} - ${POPUP_FREE}px)` : undefined; // a small screen can't spare it
+  const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, top, cards: [{ ...card, panel }] }));
   const stack = view.cards[0].cards;
   if (popups.length) stack.push(withPopups(stack.pop(), popups));
   return view;
@@ -2527,7 +2529,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
   return [
     ...pageCardCss(pal, f, noNavbar),
     // in a pop-up: what its header and edges leave of the screen's height
-    panel ? `:host { height: ${vh(100 - 2 * POPUP_TOP - f.touch - 3 * f.pad)}; padding: 0; }` : "",
+    panel ? `:host { height: calc(100vh - ${(f === FORMS.small ? 0 : POPUP_FREE) + POPUP_GAP}px - ${vh(POPUP_TOP + f.touch + 3 * f.pad)}); padding: 0; }` : "",
     `.now { flex: 1; min-height: 0; box-sizing: border-box; padding: ${vh(f.pad)}; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: ${vh(f.gap)}; touch-action: manipulation; }`,
     `.art { width: ${vh(m.art)}; height: ${vh(m.art)}; border-radius: ${BLOCK_RADIUS}; overflow: hidden; background: ${solidBg(pal, pal.track)}; display: flex; align-items: center; justify-content: center; --mdc-icon-size: ${vh(m.art * 0.4)}; pointer-events: none; }`,
     ".art img { width: 100%; height: 100%; object-fit: cover; }",

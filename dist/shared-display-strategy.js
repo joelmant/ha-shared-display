@@ -2956,7 +2956,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _songs(real, online) {
     const d = this._queue.data, size = this._form.music.items;
-    return d && d.total > 1 ? { ...d, size, online, playing: real === "playing", more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
+    return d && d.total > 1 ? { ...d, size, online, real, more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
   }
 
   _drawQueue(v) {
@@ -2968,7 +2968,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const rows = this._el("div", "rows", "", this._side);
     rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))`;
     v.songs.forEach((x, i) => {
-      const current = !v.ahead && !i, state = v.playing ? "Playing now" : "Paused";
+      const current = !v.ahead && !i, state = v.real === "playing" ? "Playing now" : MUSIC_WORDS[v.real];
       this._lines(this._el("span", "", "", this._el("div", current ? "item entry current" : "item entry", "", rows)), x, "mdi:music", current ? [state, x.by].filter(Boolean).join(" · ") : x.by);
     });
   }

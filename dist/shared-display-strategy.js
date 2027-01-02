@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title (and its lines), play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
+    music: { art: 60, title: 7, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title, play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2, items: 2, popup: 176 },
+    music: { art: 42, title: 9, button: 15, rows: 2, items: 2, popup: 176 },
   },
 };
 
@@ -2511,6 +2511,8 @@ const QUEUE_MS = 30000; // how often the queue is read again, for songs added el
 const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
 const SEEK_MS = 5000; // how long the place a song was dragged to is shown before the player's own counts again
 const SOUGHT_MS = 2000; // how long that place is counted on from once the player has answered: Music Assistant reports a wrong one for a moment right after it
+const SCROLL_HOLD_MS = 5000; // how long a title that doesn't fit stands still, at its start and at its end
+const SCROLL_SPEED = 7; // how fast it moves in between, in vh a second
 const DRAG_PX = 10; // how far a finger must move sideways before it drags the progress bar; a tap does nothing, as it can be meant for the buttons below
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
@@ -2585,9 +2587,14 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.art { width: ${vh(m.art)}; height: ${vh(m.art)}; border-radius: ${BLOCK_RADIUS}; overflow: hidden; background: ${solidBg(pal, pal.track)}; display: flex; align-items: center; justify-content: center; --mdc-icon-size: ${vh(m.art * 0.4)}; pointer-events: none; }`,
     ".art img { width: 100%; height: 100%; object-fit: cover; }",
     `.info { min-width: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
-    `.name, .artist { ${line} }`,
+    `.name, .title, .artist { ${line} }`,
     ".who { display: flex; white-space: pre; }", // a long name is cut, the state never is
-    `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: ${m.lines}; }`,
+    `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; }`,
+    ".title .artist { font-weight: 400; }", // beside a queue: on the title's line
+    ".heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }", // only for a screen reader
+    ".moves { text-overflow: clip; }", // see _scroll
+    ".moves .run { display: inline-block; }",
+    `.copy { padding-left: ${vh(3 * f.gap)}; }`,
     `.controls { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.85))}; }`,
     `.controls button { height: ${vh(m.button)}; }`,
     `.bar .mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
@@ -2702,6 +2709,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     clearTimeout(this._tick);
     clearTimeout(this._beat);
     clearTimeout(this._hold);
+    this._stopScroll();
     this._shown = ""; // the player drawn last
     this._first = 0; // the first speaker shown
     this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
@@ -2733,6 +2741,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   connectedCallback() {
     music.cards.add(this);
+    document.addEventListener("visibilitychange", this._seen);
+    document.fonts.addEventListener("loadingdone", this._refit); // another font is another width
     this._open = false;
     if (this._config?.panel) for (const type of ["location-changed", "hashchange", "popstate"]) window.addEventListener(type, this._follow);
     this._follow();
@@ -2740,6 +2750,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // The page always opens on the display's own player.
   disconnectedCallback() {
     music.cards.delete(this);
+    document.removeEventListener("visibilitychange", this._seen);
+    document.fonts.removeEventListener("loadingdone", this._refit);
     for (const type of ["location-changed", "hashchange", "popstate"]) window.removeEventListener(type, this._follow);
     if (!this._config?.panel) music.picked = "";
     this._reset();
@@ -2871,8 +2883,13 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("span", "name", v.name, who);
     this._el("span", "state", ` · ${MUSIC_WORDS[v.kind]}`, who);
     if (v.kind !== "unavailable") {
-      this._el("div", "title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
-      if (v.artist && !(v.whole && this._small)) this._el("div", "artist", v.artist, info);
+      const title = this._line("title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
+      if (v.artist && v.mode === "queue" && !this._small) { // one line, which leaves the cover more room
+        this._el("span", "heard", ", ", title);
+        const by = this._el("span", "artist", "", title);
+        this._el("span", "", " | ", by).setAttribute("aria-hidden", true);
+        by.append(v.artist);
+      } else if (v.artist && !(v.whole && this._small)) this._line("artist", v.artist, info);
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
@@ -2889,6 +2906,51 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._modeButton(controls, REPEAT[v.repeat][0], `Repeat ${v.repeat}`, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][1]));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
   }
+
+  // A line that scrolls when its text doesn't fit. Returns the element for the text.
+  _line(cls, text, parent) {
+    const line = this._el("div", cls, "", parent), words = this._el("span", "", text, this._el("span", "run", "", line));
+    this._fits ||= new ResizeObserver((all) => { for (const { target } of all) { if (target.isConnected) this._scroll(target); else this._fits?.unobserve(target); } });
+    this._fits.observe(line);
+    return words;
+  }
+
+  // Its start stands still, it moves left up to its end, stands still again, and moves on while its start comes in from the right.
+  _scroll(line) {
+    const run = line.firstChild, words = run.firstChild, room = line.clientWidth, key = line.classList[0], was = this._scrolls.get(key);
+    const width = words.getBoundingClientRect().width, text = words.textContent;
+    if (was?.line === line && was.width === width && was.room === room) return;
+    was?.move.cancel();
+    this._scrolls.delete(key);
+    words.nextSibling?.remove();
+    line.classList.remove("moves");
+    if (!room || width <= room + 1 || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return; // it then ends in "…"
+    line.classList.add("moves");
+    const copy = this._el("span", "copy", "", run);
+    copy.setAttribute("aria-hidden", true);
+    copy.append(words.cloneNode(true));
+    const all = copy.getBoundingClientRect().width, end = width - room, speed = (innerHeight * SCROLL_SPEED) / 100000; // pixels a millisecond
+    const there = SCROLL_HOLD_MS + end / speed, on = there + SCROLL_HOLD_MS, time = on + (all - end) / speed, at = (x) => `translateX(${-x}px)`;
+    const move = run.animate([{ transform: at(0) }, { transform: at(0), offset: SCROLL_HOLD_MS / time }, { transform: at(end), offset: there / time }, { transform: at(end), offset: on / time }, { transform: at(all) }], { duration: time, iterations: Infinity });
+    // drawn again with the same text: it goes on where it was
+    const start = was?.text === text && was.width === width && was.room === room ? was.start : document.timeline.currentTime;
+    move.startTime = start;
+    this._scrolls.set(key, { line, text, width, room, start, move });
+  }
+
+  _stopScroll() {
+    this._fits?.disconnect();
+    this._fits = null;
+    for (const x of this._scrolls?.values() || []) x.move.cancel();
+    this._scrolls = new Map(); // "title" or "artist": the text that moves, see _scroll
+  }
+
+  // Nothing moves while the screen is off. Seen again, a text begins at its start.
+  _seen = () => {
+    for (const x of this._scrolls.values()) { x.move.cancel(); x.line = null; x.text = null; }
+    this._refit();
+  };
+  _refit = () => { for (const run of this.shadowRoot.querySelectorAll(".run")) this._scroll(run.parentNode); };
 
   get _song() { const a = this._state?.attributes || {}; return `${this._entity} ${a.active_queue} ${a.media_content_id} ${a.media_title}`; }
 

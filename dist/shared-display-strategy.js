@@ -2512,7 +2512,7 @@ const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can 
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
-const REPEAT = { off: ["Off", "mdi:repeat-off", "all"], all: ["All", "mdi:repeat", "one"], one: ["One", "mdi:repeat-once", "off"] }; // the word, the icon, and what a tap changes it to
+const REPEAT = { off: ["mdi:repeat-off", "all"], all: ["mdi:repeat", "one"], one: ["mdi:repeat-once", "off"] }; // the icon, and what a tap changes it to
 const LIVE = /:\/\/(radio|audio_source|plugin_source)\//; // in the address of something without an end: a station, or a source such as a record player
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
@@ -2585,11 +2585,10 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.name, .artist { ${line} }`,
     ".who { display: flex; white-space: pre; }", // a long name is cut, the state never is
     `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: ${m.lines}; }`,
-    `.controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(${vh(f.touch)}, 1fr) minmax(${vh(f.touch)}, 1.3fr) minmax(${vh(f.touch)}, 1fr) minmax(0, 2fr); gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.75))}; }`,
+    `.controls { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.85))}; }`,
     `.controls button { height: ${vh(m.button)}; }`,
-    `.mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`, // shuffle and repeat: an icon and a word
-    ".mode > span { align-items: center; gap: 0.6vh; }",
-    `.bar .mode > span { gap: ${inner}; }`,
+    `.bar .mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    `.bar .mode > span { align-items: center; gap: ${inner}; }`,
     `.volume { display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.read * 6.5)} minmax(0, 1fr); align-items: center; gap: ${inner}; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     "button span { display: flex; }",
     ".state { flex: none; }",
@@ -2842,7 +2841,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._bar.hidden = !panels.length && !auto;
     for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => this._goTo(MUSIC_PANELS[panel].hash));
     // Music Assistant doesn't take it while repeat is on
-    if (auto) this._iconButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on ? "mode" : "mode second", auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
+    if (auto) this._modeButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on, auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
   }
 
   _drawNow(v) {
@@ -2860,15 +2859,14 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
     const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && !v.jumping && v.mode !== "radio"; // a station has nothing to skip to
     const controls = this._el("div", "controls", "", info), ordered = on && v.queued;
-    this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", "Shuffle", v.shuffle ? "On" : "Off", v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
+    this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", `Shuffle ${v.shuffle ? "on" : "off"}`, v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
       const stops = !can("pause");
       this._iconButton(controls, stops ? "mdi:stop" : "mdi:pause", stops ? "Stop" : "Pause", "", ready, run(stops ? "media_stop" : "media_pause"));
     } else this._iconButton(controls, "mdi:play", "Play", "", ready && !v.empty && v.kind !== "starting" && can("play"), () => this._play());
     this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
-    const [word, icon] = REPEAT[v.repeat];
-    this._modeButton(controls, icon, "Repeat", word, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][2]));
+    this._modeButton(controls, REPEAT[v.repeat][0], `Repeat ${v.repeat}`, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][1]));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
   }
 
@@ -2878,9 +2876,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     return { shuffle: get("shuffle") === true, repeat: Object.hasOwn(REPEAT, repeat) ? repeat : "off", queued: !!a.active_queue && !LIVE.test(a.media_content_id) };
   }
 
-  _modeButton(parent, icon, label, word, on, enabled, run) {
-    this._iconButton(parent, icon, `${label} ${word.toLowerCase()}`, on ? "mode" : "mode second", enabled, run).firstChild.append(word);
-  }
+  // Each state has its own icon, so the colour isn't all that tells them apart.
+  _modeButton(parent, icon, label, on, enabled, run) { return this._iconButton(parent, icon, label, on ? "mode" : "mode second", enabled, run); }
 
   // Quick taps follow on from each other, as with the volume.
   _setMode(key, next) {

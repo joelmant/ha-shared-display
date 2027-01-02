@@ -149,7 +149,7 @@ const DEFAULT_CONFIG = {
     timer: { enabled: false, source: "dashboard", entity: "", entities: [], alert_player: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
-    // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
+    // favorites: the kinds shown, in this order; replace_queue: what is tapped there or in search starts at once in place of the queue, or is added to its end;
     // search: whether the page has a search. music_address: Music Assistant's own address, which the covers in lists are loaded from; picture_hosts: other
     // addresses they may be loaded from. Any other cover is an icon.
     music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, search: false, music_address: "", picture_hosts: [] },
@@ -3484,12 +3484,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   // What a tap does; "choose" opens the menu, so that a stray tap doesn't cut a record off. A station plays on its own: nothing in a queue would
-  // ever follow it. For the same reason a song found while one plays isn't just added.
+  // ever follow it.
   _tap(kind) {
     const s = this._state, on = ["playing", "starting"].includes(musicKind(s)), id = s?.attributes.media_content_id;
     if (on && RECORD.test(id)) return "choose";
     if (kind === "radio") return "replace";
-    if (this._config.panel === "search") return !on ? "play" : LIVE.test(id) ? "choose" : "add";
     return this._config.replace_queue !== false ? "replace" : "add";
   }
 
@@ -3538,14 +3537,14 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       this._iconButton(box, "mdi:dots-horizontal", `More for ${x.name}`, "second more", v.ready, () => { this._menu = x; this._update(); });
     }
   }
-  _hint(v) { return v.tap === "choose" ? "Tap: choose" : v.kind === "radio" || v.tap === "play" ? "Tap: play" : ENQUEUE[v.tap][2]; }
+  _hint(v) { return v.tap === "choose" ? "Tap: choose" : v.kind === "radio" ? "Tap: play" : ENQUEUE[v.tap][2]; }
 
   /* -- Search. Only when asked to, and each kind when it is first shown. -- */
 
   // The text box isn't drawn again with the rest, so nothing typed is lost when the music changes.
   _drawFind(page) {
     const form = this._el("form", "find", "", page), input = (this._input = this._el("input", "", "", form));
-    Object.assign(input, { type: "text", maxLength: 100, placeholder: "Song, artist or station", autocomplete: "off", enterKeyHint: "search" });
+    Object.assign(input, { type: "text", maxLength: 100, placeholder: this._small ? "Song, artist or station" : "Enter song, artist, playlist or radio station", autocomplete: "off", enterKeyHint: "search" });
     input.setAttribute("aria-label", "Search for");
     for (const type of ["focus", "blur"]) input.addEventListener(type, () => this._keyboard());
     const button = this._button(form, "Search", "", true, () => this._search());
@@ -3615,7 +3614,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   _drawSearch(v) {
     this._side.parentNode.classList.toggle("found", !v.none);
     this._side.classList.toggle("list", !v.menu);
-    if (v.none) { this._el("div", "", "Type what you want to hear", this._el("div", "empty", "", this._side)); return; }
+    if (v.none) return;
     if (v.menu) return this._drawMenu(v.menu, v.kind, v.ready);
     const [label, icon] = FAVORITES[v.kind], size = this._form.music.results, page = v.page, kinds = Object.keys(SEARCH);
     const go = (run) => () => { run(); this._update(); }, show = (n) => go(() => { this._kind = n; this._from = 0; }), at = kinds.indexOf(v.kind);
@@ -4828,7 +4827,7 @@ class SharedDisplayEditor extends HTMLElement {
       body,
       [
         { name: "favorites", label: "Favourites to show", selector: { select: { multiple: true, mode: "list", options: Object.entries(FAVORITES).map(([value, [label]]) => ({ value, label })) } } },
-        { name: "replace_queue", label: "Favourites replace the queue", selector: { boolean: {} } },
+        { name: "replace_queue", label: "A tap replaces the queue", selector: { boolean: {} } },
         { name: "search", label: "Search", selector: { boolean: {} } },
         { name: "music_address", label: "Music Assistant address (optional)", selector: { text: {} } },
         { name: "picture_hosts", label: "Picture addresses (optional)", selector: { text: { multiple: true } } },
@@ -4836,7 +4835,7 @@ class SharedDisplayEditor extends HTMLElement {
       m,
       (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, search: v.search === true, music_address: String(v.music_address || "").trim(), picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
     );
-    this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
+    this._el("p", "note", "With \"A tap replaces the queue\" off, a favourite or search result is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
     this._el("p", "note", "Search adds a button that finds songs, artists, albums, playlists and radio in Music Assistant. It needs a screen with a keyboard.", body);
     this._el("p", "note", "The covers of favourites, of songs in the queue and of what you search for don't come through Home Assistant. With Music Assistant's address filled in, such as https://music.example, this display loads them from there. It must be an address this display can open, and Home Assistant itself must be opened over https.", body);
     this._el("p", "note", "Picture addresses are for covers Music Assistant can't give, such as https://covers.example/. The display then loads them straight from that service, which sees the display's internet address. Nothing else is contacted. A cover from anywhere else is an icon.", body);

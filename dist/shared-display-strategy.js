@@ -7,7 +7,7 @@
  * reachable at /<dashboard>/setup afterwards.
  */
 
-const VERSION = "0.9.1";
+const VERSION = "0.10.0";
 const STRATEGY_TYPE = "custom:shared-display";
 
 /* ------------------------------------------------------------------ */

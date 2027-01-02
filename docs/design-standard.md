@@ -215,7 +215,7 @@ The rows after "Card" describe the page with timer helpers. The countdown uses t
 | Speakers | Name, state and volume for each. Modify adds and removes speakers, and a button that also turns a speaker on says so | Same |
 | Text and buttons | At least `read` and `touch` | T-6, L-5 |
 | Radius | `3vh`; buttons `999px` | T-4 |
-| States | Playing, Starting, Paused, Idle, Off and Unavailable in words. An action that fails says so for 10 seconds where it was tapped. A record is not recognised yet (gap 42) | C-1 |
+| States | Playing, Starting, Paused, Idle, Off and Unavailable in words. A favourite, a jump or a speaker change that fails says so for 10 seconds where it was tapped. Play says "It didn't start. Try again" if no music starts in 15 seconds. Home Assistant shows its own message when it refuses another button. A record is not recognised yet (gap 42) | C-1 |
 | Covers | What is playing: through Home Assistant. Favourites and the queue: only from the addresses in `pages.music.picture_hosts`, which is empty by default. Otherwise an icon | Same |
 
 ### Climate pop-up

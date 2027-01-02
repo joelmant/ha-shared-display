@@ -191,10 +191,10 @@ const DEPENDENCIES = [
   { element: "mushroom-chips-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
   { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "timers", "music", "shopping", "lights"] },
   { element: "simple-timer-card", name: "Simple Timer Card", repo: "eyalgal/simple-timer-card", pages: ["timer"] },
-  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "lights"] },
+  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "music", "lights"] },
   { element: "mini-graph-card", name: "Mini Graph Card", repo: "kalkih/mini-graph-card", pages: ["homegraph"] },
   // ("timer" is the Timer page without timer helpers; with them it is "timers", drawn by this file's own card)
-  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
+  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "music", "shopping", "lights"] },
   { element: "calendar-card-pro", name: "Calendar Card Pro", repo: "alexpfau/calendar-card-pro", pages: ["calendar"] },
   { element: "advanced-camera-card", name: "Advanced Camera Card", repo: "dermotduffy/advanced-camera-card", pages: ["baby", "cameras"] },
 ];
@@ -2499,7 +2499,7 @@ const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: 
 const SAID_MS = 10000; // how long "Couldn't add" stays
 const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
-const PLAY_MS = 30000; // how long Music Assistant may take to queue something: a playlist of 600 songs needs about 11 seconds
+const PLAY_MS = 30000; // how long the music may take to start after a jump
 // What can be done with a favourite: the words in its menu, the icon, and what a tap is said to do.
 const ENQUEUE = {
   play: ["Play now", "mdi:play"],
@@ -2769,7 +2769,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (this._members().includes(id) === c.add || (c.failed && now >= c.until)) this._changes.delete(id);
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
     }
-    if (this._tapped && now >= this._tapped.until) this._tapped = null;
+    if (this._tapped && !this._tapped.busy && now >= this._tapped.until) this._tapped = null;
     if (this._back && now >= this._back) this._back = this._ahead = 0;
     if (this._landed(now, real)) return this._goTo(""); // a small screen: back to what is playing
     const online = this._hass.connected !== false, panel = this._config.panel;
@@ -3006,19 +3006,19 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   /* -- The queue: to look at and jump ahead in; Home Assistant can't move or remove a song in it -- */
 
   // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
-  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays. Gives the time of the next read.
+  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. Gives the time of the next read.
   _readQueue(real, online) {
     const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`;
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
-    if (!a.active_queue) { q.data = null; return 0; } // nothing, or something that doesn't come from Music Assistant's queue
-    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && (q.song !== song || now >= q.next)))) {
+    if (!a.active_queue) { Object.assign(q, { data: null, due: true }); return 0; } // unavailable, nothing, or something that doesn't come from Music Assistant's queue
+    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && q.song !== song) || ((live || !q.data) && now >= q.next))) {
       // just after a change of song the queue can still be on the one before, so it is read once more
       q.check = q.song !== song && live;
       Object.assign(q, { busy: true, due: false, song });
       this._loadQueue(q, entity);
     }
-    return live && !q.busy && !q.jump?.busy && online ? q.next : 0;
+    return (live || !q.data) && !q.busy && !q.jump?.busy && online ? q.next : 0;
   }
 
   async _loadQueue(q, entity) {
@@ -3178,11 +3178,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("div", "hint", v.kind === "radio" ? "Tap: play" : ENQUEUE[v.tap][2], this._side);
   }
 
-  // Until Music Assistant has answered, more taps do nothing.
+  // Until Music Assistant has answered, more taps do nothing. A playlist of 600 songs needs about 11 seconds.
   async _enqueue(uri, kind, option) {
     if (this._held || this._tapped?.busy) return;
     const entity = this._entity, starts = option === "play" || option === "replace", library = this._library;
-    const tapped = (this._tapped = { uri, busy: true, words: starts ? "Starting…" : "Adding…", until: Date.now() + PLAY_MS });
+    const tapped = (this._tapped = { uri, busy: true, words: starts ? "Starting…" : "Adding…" });
     this._update();
     const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: option });
     if (done) for (const card of music.cards) { card._queue.due = true; card._update(); }

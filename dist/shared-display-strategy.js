@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3 }, // the Music page: the cover, the track's title (and its lines), play/pause, and the speakers shown at a time
+    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3, items: 4 }, // the Music page: the cover, the track's title (and its lines), play/pause, and the speakers and favourites shown at a time
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2 },
+    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2, items: 2 },
   },
 };
 
@@ -149,7 +149,9 @@ const DEFAULT_CONFIG = {
     timer: { enabled: false, source: "dashboard", entity: "", entities: [], alert_player: "", presets: [1, 5, 10, 15], auto_discover_google: true, auto_voice_pe: true },
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
-    music: { enabled: false, entity: "", players_from: "list", area: "", players: [] },
+    // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
+    // picture_hosts: the addresses favourites' covers may be loaded from. Any other cover is an icon.
+    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "radio", "album"], replace_queue: true, picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -330,11 +332,15 @@ export function normaliseConfig(raw) {
   const listed = raw?.pages?.timer?.entities;
   t.entities = (Array.isArray(listed) ? listed : t.entity ? [t.entity] : []).map((x) => (typeof x === "string" ? { entity: x } : { ...x })).filter((x) => "entity" in x);
   mirrorTimer(t);
-  cleanMusic(cfg.pages.music, "list");
+  const music = cfg.pages.music, texts = (list) => [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === "string").map((x) => x.trim()))].filter(Boolean);
+  cleanMusic(music, "list");
+  music.favorites = texts(music.favorites).filter((x) => Object.hasOwn(FAVORITES, x));
+  music.picture_hosts = texts(music.picture_hosts);
   for (const d of cfg.displays) if (d.music !== undefined) cleanMusic((d.music = isObj(d.music) ? d.music : {}), "");
   return cfg;
 }
 
+const FAVORITES = { playlist: ["Playlists", "mdi:playlist-music"], radio: ["Radio", "mdi:radio"], album: ["Albums", "mdi:album"], artist: ["Artists", "mdi:account-music"], track: ["Tracks", "mdi:music-note"] };
 const PLAYERS_FROM = { list: "Players I choose", area: "All players in an area", all: "All Music Assistant players" };
 function cleanMusic(m, from) {
   if (!Object.hasOwn(PLAYERS_FROM, m.players_from)) m.players_from = from;
@@ -2440,8 +2446,8 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
 function musicView(cfg, base) {
-  const { entity, players_from, area, players } = cfg.pages.music;
-  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
+  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music;
+  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   return fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
 }
 
@@ -2459,6 +2465,19 @@ export const musicKind = (state) =>
 export const musicArt = (state) => {
   const a = state?.attributes || {};
   return [a.entity_picture_local, a.entity_picture].find((url) => typeof url === "string" && url.startsWith("/api/")) || "";
+};
+const webOrigin = (url) => {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.origin : "";
+  } catch { return ""; }
+};
+// A favourite's cover. These don't come through Home Assistant, so only the addresses chosen in the wizard are contacted.
+export const favoriteArt = (url, hosts) => {
+  if (typeof url !== "string") return "";
+  if (url.startsWith("/api/")) return url;
+  const origin = webOrigin(url);
+  return origin && (hosts || []).some((h) => webOrigin(h) === origin) ? url : "";
 };
 // One step (5%) up or down, to the next multiple of 5%.
 export const volumeStep = (level, up) => {
@@ -2503,13 +2522,14 @@ const musicCardCss = (pal, f, noNavbar) => {
     // with a list of speakers: on a tablet beside what is playing, on a small screen one at a time
     `.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: ${vh(f.gap)}; }`,
     ".main.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
-    ".now[hidden], .side[hidden], .tabs[hidden] { display: none; }",
+    ".now[hidden], .right[hidden], .side[hidden], .tabs[hidden] { display: none; }",
+    `.right { min-height: 0; display: flex; flex-direction: column; gap: ${vh(f.gap)}; }`,
     `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
     ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
     `.split .title { ${size(m.title * 0.85)} }`,
     `.small .now { padding: ${inner}; }`,
     `.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
-    `.side { min-height: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
+    `.side { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
     `.rows { flex: 1; min-height: 0; display: grid; gap: ${inner}; }`,
     `.row { min-height: 0; box-sizing: border-box; padding: 1.2vh; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; display: grid; align-content: center; align-items: center; gap: 1.2vh ${inner}; grid-template-columns: minmax(0, 1fr) auto; }`,
     `.small .row { grid-template-columns: minmax(0, 1fr) auto auto; }`,
@@ -2526,6 +2546,23 @@ const musicCardCss = (pal, f, noNavbar) => {
     `.turnson { width: ${vh(f.touch * 2.4 + f.read * 2.7 + 2 * f.inner)}; text-align: center; }`,
     `.note { align-self: center; padding: 0 ${vh(f.pad)}; }`,
     `.pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: ${inner}; }`,
+    // favourites
+    `.pager.kinds { grid-template-columns: ${vh(f.touch * 1.6)} minmax(0, 1fr) ${vh(f.touch * 1.6)}; text-align: center; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    `.kinds span { align-items: center; gap: ${inner}; }`,
+    `.item { height: 100%; min-height: 0; padding: 1.2vh; background: ${panelBg(pal)}; color: ${pal.text}; justify-content: flex-start; text-align: left; }`,
+    `.item::after { background: ${pal.text} !important; }`,
+    `.item > span { width: 100%; height: 100%; align-items: center; gap: ${inner}; }`,
+    `.item .cover { flex: none; height: 100%; aspect-ratio: 1; border-radius: 2vh; overflow: hidden; background: ${solidBg(pal, pal.track)}; align-items: center; justify-content: center; --mdc-icon-size: ${vh(f.icon)}; }`,
+    ".cover img { width: 100%; height: 100%; object-fit: cover; }",
+    ".item .lines { flex: 1; min-width: 0; flex-direction: column; }",
+    `.item .name, .item .sub { display: block; ${line} }`,
+    ".item .sub { font-weight: 400; }",
+    ".item .name:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }",
+    // one that can't be tapped is dimmed, but not the words that say why
+    ":is(.item, .pick):disabled span { opacity: 1; }",
+    ":is(.item, .pick):disabled :is(.name, .cover, ha-icon) { opacity: 0.6; }",
+    `.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: ${vh(f.gap)}; text-align: center; }`,
+    `.empty button { padding: 0 ${vh(f.pad)}; }`,
   ].join("\n");
 };
 
@@ -2538,10 +2575,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("style", "", musicCardCss({ ...DEFAULT_PALETTE, ...config.palette }, this._form, config.no_navbar), this.shadowRoot);
     const page = this._el("div", "page", "", this.shadowRoot);
     if (this._small) page.classList.add("small");
-    this._tabs = this._el("div", "tabs", "", page);
+    if (this._small) this._tabs = this._el("div", "tabs", "", page);
     this._main = this._el("div", "main", "", page);
     this._now = this._el("div", "now", "", this._main);
-    this._side = this._el("div", "side", "", this._main);
+    this._right = this._el("div", "right", "", this._main);
+    if (!this._small) this._tabs = this._el("div", "tabs", "", this._right);
+    this._side = this._el("div", "side", "", this._right);
     this._holdFor(page);
     this._reset();
     this._update();
@@ -2554,8 +2593,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     clearTimeout(this._tick);
     clearTimeout(this._hold);
     this._entity = this._config?.entity;
-    this._tab = "now";
+    this._tab = ""; // the first one
     this._first = 0; // the first speaker shown
+    this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
+    this._from = 0;
+    this._library = new Map(); // "kind from": { items, more } or { failed }, read again each time the page opens
+    this._tapped = null; // { uri, words, busy, until }, what happened to the favourite just tapped
     this._until = 0;
     this._failed = false;
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
@@ -2595,7 +2638,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const stop = () => clearTimeout(this._hold);
     box.addEventListener("pointerdown", (ev) => {
       stop();
-      if (ev.target.closest("button:enabled:not(.pick)")) return;
+      if (ev.target.closest("button:enabled:not(.pick)")) { this._held = false; return; }
       const entityId = ev.target.closest(".row")?.dataset.entity || this._entity;
       this._held = false;
       this._hold = setTimeout(() => { this._held = true; this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId } })); }, HOLD_MS);
@@ -2618,24 +2661,27 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (this._members().includes(id) === c.add || (c.failed && now >= c.until)) this._changes.delete(id);
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
     }
-    const online = this._hass.connected !== false, tab = players.length ? this._tab : "now";
-    this._part("tabs", this._tabs, { show: this._small && players.length > 0, tab }, (v) => this._drawTabs(v));
-    this._main.classList.toggle("split", players.length > 0 && !this._small);
-    this._now.hidden = this._small && tab !== "now";
-    this._side.hidden = !players.length || (this._small && tab === "now");
+    if (this._tapped && now >= this._tapped.until) this._tapped = null;
+    const online = this._hass.connected !== false, panels = [this._config.favorites?.length && "favorites", players.length && "speakers"].filter(Boolean);
+    const tabs = this._small && panels.length ? ["now", ...panels] : panels, tab = tabs.includes(this._tab) ? this._tab : tabs[0];
+    this._part("tabs", this._tabs, { tabs, tab }, (v) => this._drawTabs(v));
+    this._main.classList.toggle("split", panels.length > 0 && !this._small);
+    this._now.hidden = this._small && !!tab && tab !== "now";
+    this._side.hidden = this._right.hidden = !tab || tab === "now";
 
     const kind = this._until ? "starting" : real;
-    // an idle player still reports its last track, which is not what is playing
-    const current = ["playing", "paused", "starting"].includes(real) || (this._until && a.media_title);
+    // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
+    const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
     this._part("now", this._now, {
-      kind, online, failed: this._failed, empty: this._empty(this._entity), whole: this._wholeGroup(),
+      kind, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number",
     }, (v) => this._drawNow(v));
-    if (!this._side.hidden) this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
+    if (tab === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
+    if (tab === "favorites") this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
     this._writeVolumes();
-    const next = [this._until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    const next = [this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
@@ -2648,8 +2694,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   _drawTabs(v) {
-    this._tabs.hidden = !v.show;
-    if (v.show) for (const [tab, label] of [["now", "Now playing"], ["speakers", "Speakers"]]) this._button(this._tabs, label, tab === v.tab ? "" : "second", true, () => { this._tab = tab; this._update(); }).setAttribute("aria-pressed", tab === v.tab);
+    this._tabs.hidden = v.tabs.length < 2;
+    const words = { now: "Playing", favorites: "Favourites", speakers: "Speakers" };
+    if (v.tabs.length > 1) for (const tab of v.tabs) this._button(this._tabs, words[tab], tab === v.tab ? "" : "second", true, () => { this._tab = tab; this._update(); }).setAttribute("aria-pressed", tab === v.tab);
   }
 
   _drawNow(v) {
@@ -2671,7 +2718,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
-    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off";
+    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty;
     const controls = this._el("div", "controls", "", info);
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
@@ -2787,6 +2834,83 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._update();
     const done = add ? await this._call("media_player", "join", this._config.entity, { group_members: [entity] }) : await this._call("media_player", "unjoin", entity);
     if (!done && this._changes.get(entity) === change) { Object.assign(change, { failed: true, until: Date.now() + SAID_MS }); this._update(); }
+  }
+
+  /* -- Favourites: those of the Music Assistant account Home Assistant uses -- */
+
+  _favorites(ready) {
+    const kinds = this._config.favorites, kind = kinds[this._kind % kinds.length], from = this._from, page = this._library.get(`${kind} ${from}`);
+    if (!page && this._hass.connected !== false) this._load(kind, from);
+    return { kind, kinds: kinds.length, from, ready: ready && !this._tapped?.busy, alone: this._wholeGroup(), tapped: this._tapped && { uri: this._tapped.uri, words: this._tapped.words }, page: page || null };
+  }
+
+  // Asks for one more than fits, to know whether there is a next page: Music Assistant doesn't give a total.
+  async _load(kind, from) {
+    const library = this._library, key = `${kind} ${from}`, size = this._form.music.items, hass = this._hass;
+    if (this._loading === library && this._loadingKey === key) return;
+    this._loading = library;
+    this._loadingKey = key;
+    let page;
+    try {
+      this._entry ||= (await hass.callWS({ type: "config/entity_registry/get", entity_id: this._config.entity })).config_entry_id;
+      const { response } = await hass.callService("music_assistant", "get_library", { config_entry_id: this._entry, media_type: kind, favorite: true, limit: size + 1, offset: from }, undefined, false, true);
+      const items = response.items.map((x) => ({ uri: String(x.uri || ""), name: String(x.name || ""), by: (Array.isArray(x.artists) ? x.artists : []).map((a) => a?.name).filter(Boolean).join(", "), art: favoriteArt(x.image, this._config.picture_hosts) })).filter((x) => x.uri);
+      page = { items: items.slice(0, size), more: response.items.length > size };
+    } catch (e) {
+      console.warn("Shared Display: the favourites could not be read", e);
+      page = { failed: true };
+    }
+    if (this._library !== library) return; // the page was closed meanwhile
+    library.set(key, page);
+    if (this._loadingKey === key) this._loading = null;
+    this._update();
+  }
+
+  _drawFavorites(v) {
+    const [label, icon] = FAVORITES[v.kind], size = this._form.music.items, page = v.page, go = (run) => () => { run(); this._update(); };
+    const top = this._el("div", "pager kinds", "", this._side);
+    this._iconButton(top, "mdi:chevron-left", "Back", "second", v.from > 0, go(() => (this._from -= size)));
+    if (v.kinds > 1) {
+      const next = this._button(top, label, "second", true, go(() => { this._kind = (this._kind + 1) % v.kinds; this._from = 0; }));
+      next.setAttribute("aria-label", `${label}. Show another kind`);
+      this._icon(next.firstChild, "mdi:swap-horizontal");
+    } else this._el("div", "", label, top);
+    this._iconButton(top, "mdi:chevron-right", "Next", "second", !!page?.more, go(() => (this._from += size)));
+    if (!page?.items?.length) {
+      const box = this._el("div", "empty", "", this._side);
+      this._el("div", "", !page ? "Loading…" : page.failed ? "Couldn't load the favourites" : v.from ? "No more favourites" : `No favourite ${label.toLowerCase()} in Music Assistant`, box);
+      if (page?.failed) this._button(box, "Try again", "", true, go(() => this._library.delete(`${v.kind} ${v.from}`)));
+      return;
+    }
+    const rows = this._el("div", "rows", "", this._side);
+    rows.style.gridTemplateRows = `repeat(${size}, minmax(0, 1fr))`;
+    for (const x of page.items) {
+      const item = this._button(rows, "", "item", v.ready, () => this._playFavorite(x.uri, v.kind)), cover = this._el("span", "cover", "", item.firstChild);
+      const noArt = () => { cover.textContent = ""; this._icon(cover, icon); };
+      if (x.art) {
+        const img = this._el("img", "", "", cover);
+        img.alt = "";
+        img.referrerPolicy = "no-referrer";
+        img.addEventListener("error", noArt);
+        img.src = x.art;
+      } else noArt();
+      const lines = this._el("span", "lines", "", item.firstChild), sub = v.tapped?.uri === x.uri ? v.tapped.words : v.alone ? "Plays here alone" : x.by;
+      this._el("span", "name", x.name, lines);
+      if (sub) this._el("span", "sub", sub, lines);
+    }
+  }
+
+  // Starting takes Music Assistant up to about 8 seconds; until then more taps do nothing.
+  async _playFavorite(uri, kind) {
+    if (this._held || this._tapped?.busy) return;
+    const entity = this._entity, replace = this._config.replace_queue !== false, library = this._library;
+    const tapped = (this._tapped = { uri, busy: true, words: replace ? "Starting…" : "Adding…", until: Date.now() + MUSIC_WAIT_MS });
+    this._update();
+    const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: replace ? "replace" : "add" });
+    if (this._library !== library || this._tapped !== tapped) return;
+    const words = !done ? (replace ? "Couldn't play" : "Couldn't add") : replace ? "" : musicKind(this._stateOf(entity)) === "playing" ? "Added to the queue" : "Added. Press Play";
+    this._tapped = words ? { uri, words, until: Date.now() + SAID_MS } : null;
+    this._update();
   }
 }
 customElements.define("shared-display-music-card", SharedDisplayMusicCard);
@@ -3237,6 +3361,7 @@ class SharedDisplayEditor extends HTMLElement {
       if (new Set(ids).size < ids.length) return "Each timer helper can only be listed once.";
     }
     if (id === "music" && !isPlayer(c.pages.music.entity)) return "Choose a player.";
+    if (id === "music" && c.pages.music.picture_hosts.some((x) => !webOrigin(x))) return "Write each picture address in full, such as https://covers.example/.";
     for (const m of id === "music" ? [c.pages.music] : id === "displays" && c.pages.music.enabled ? c.displays.map((d) => d.music || {}) : []) {
       if (m.players_from === "area" && !m.area) return "Choose the area with the players.";
       if (m.players_from === "list" && m.players.some((x) => !isPlayer(x.entity))) return "Choose a player in each row, or remove it.";
@@ -3949,6 +4074,18 @@ class SharedDisplayEditor extends HTMLElement {
     this._musicFields(body, m);
     this._el("p", "note", "The player is one speaker, or a group player from Music Assistant. The page always opens on it. Any other players you offer are listed beside it, to control them instead or, if Music Assistant allows it, to add them to the player and remove them.", body);
     this._el("p", "note", "Added or removed speakers last until Music Assistant restarts or the group's settings are saved. Adding a speaker that is off turns it on, and perhaps the TV it belongs to. For a group player, turn on \"Enable dynamic members\" in Music Assistant.", body);
+    this._form(
+      body,
+      [
+        { name: "favorites", label: "Favourites to show", selector: { select: { multiple: true, mode: "list", options: Object.entries(FAVORITES).map(([value, [label]]) => ({ value, label })) } } },
+        { name: "replace_queue", label: "Favourites replace the queue", selector: { boolean: {} } },
+        { name: "picture_hosts", label: "Picture addresses (optional)", selector: { text: { multiple: true } } },
+      ],
+      m,
+      (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
+    );
+    this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
+    this._el("p", "note", "The covers of favourites don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, favourites show an icon.", body);
   }
 
   // The player and the others to offer, for the dashboard or for one display (where a blank one means the dashboard's).

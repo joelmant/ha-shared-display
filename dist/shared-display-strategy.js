@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title, play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
+    music: { art: 60, title: 7, button: 13, rows: 3, items: 4, popup: 100, results: 3, search: 120 }, // the Music page: the cover, the track's title, play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are; the same for search
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, button: 15, rows: 2, items: 2, popup: 176 },
+    music: { art: 42, title: 9, button: 15, rows: 2, items: 2, popup: 176, results: 2, search: 176 },
   },
 };
 
@@ -150,9 +150,9 @@ const DEFAULT_CONFIG = {
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
     // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
-    // music_address: Music Assistant's own address, which the covers of favourites and queued songs are loaded from; picture_hosts: other
+    // search: whether the page has a search. music_address: Music Assistant's own address, which the covers in lists are loaded from; picture_hosts: other
     // addresses they may be loaded from. Any other cover is an icon.
-    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, music_address: "", picture_hosts: [] },
+    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, search: false, music_address: "", picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -337,6 +337,7 @@ export function normaliseConfig(raw) {
   cleanMusic(music, "list");
   music.favorites = texts(music.favorites).filter((x) => Object.hasOwn(FAVORITES, x));
   music.picture_hosts = texts(music.picture_hosts);
+  music.search = music.search === true;
   music.music_address = typeof music.music_address === "string" ? music.music_address.trim() : "";
   for (const d of cfg.displays) if (d.music !== undefined) cleanMusic((d.music = isObj(d.music) ? d.music : {}), "");
   return cfg;
@@ -1673,9 +1674,13 @@ export function climateColors(pal) {
 const POPUP_TOP = 3; // vh above a pop-up
 const POPUP_FREE = 56, POPUP_GAP = 8; // px that Bubble Card itself keeps free above a pop-up, and below its header
 
+// An on-screen keyboard can make the page lower, and every size in vh with it. Sizes written like this keep to the height the page had before,
+// for as long as the Music card says so (see _keyboard).
+const lockable = (css) => css.replace(/(-?\d*\.?\d+)vh\b/g, "calc($1 * var(--shared-display-vh, 1vh))");
+
 // A pop-up: panel, header and close button around the cards. Bubble Card keeps these styles away from the cards inside the pop-up,
 // but the variables reach them.
-function popupCard(f, pal, c, { hash, entity, name, icon, width, top = vh(POPUP_TOP), cards }) {
+function popupCard(f, pal, c, { hash, entity, name, icon, width, top = vh(POPUP_TOP), cards, size = (css) => css }) {
   const touch = vh(f.touch), pad = vh(f.pad);
   const styles = [
     `.bubble-pop-up { ${inkVars(pal)} --bubble-pop-up-border-radius: ${BLOCK_RADIUS}; --bubble-pop-up-main-background-color: ${c.panel}; --bubble-pop-up-header-overlap: 0px; --bubble-pop-up-bottom-padding: 0px !important; box-shadow: none !important; }`,
@@ -1695,7 +1700,7 @@ function popupCard(f, pal, c, { hash, entity, name, icon, width, top = vh(POPUP_
     "",
   ].join("\n");
   // a standalone Bubble Card pop-up (Bubble Card 3.2+): its cards live inside it, no vertical-stack needed
-  return { type: "custom:bubble-card", card_type: "pop-up", hash, ...(entity ? { entity } : { button_type: "name" }), name, icon, close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: vh(width), margin_top_desktop: top, styles, cards };
+  return { type: "custom:bubble-card", card_type: "pop-up", hash, ...(entity ? { entity } : { button_type: "name" }), name, icon, close_by_clicking_outside: true, popup_mode: "fit-content", bg_color: c.panel, bg_opacity: 100, bg_blur: 0, width_desktop: size(vh(width)), margin_top_desktop: size(top), styles: size(styles), cards };
 }
 
 function climatePopup(cfg, hass) {
@@ -2479,16 +2484,16 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
 // The pop-ups opened from the buttons at the top of the page. Each has its own address, so it can also be opened by one.
-const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" }, modify: { hash: "#music-modify", name: "Modify speakers", icon: "mdi:speaker-multiple" } };
+const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, search: { hash: "#music-search", name: "Search", icon: "mdi:magnify" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" }, modify: { hash: "#music-modify", name: "Modify speakers", icon: "mdi:speaker-multiple" } };
 
 function musicView(cfg, base) {
-  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts, music_address } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
-  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, ...(music_address ? { music_address } : {}), device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
+  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts, music_address, search } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
+  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, ...(music_address ? { music_address } : {}), ...(search ? { search } : {}), device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
   // a tablet has room for the queue on the page itself
-  const panels = [favorites.length && "favorites", isSmall(cfg.device) && "queue", ...(players_from !== "list" || players.length ? ["speakers", "modify"] : [])].filter(Boolean);
+  const panels = [favorites.length && "favorites", search && "search", isSmall(cfg.device) && "queue", ...(players_from !== "list" || players.length ? ["speakers", "modify"] : [])].filter(Boolean);
   const top = isSmall(cfg.device) ? `calc(${vh(POPUP_TOP)} - ${POPUP_FREE}px)` : undefined; // a small screen can't spare it
-  const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, top, cards: [{ ...card, panel }] }));
+  const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], ...(panel === "search" ? { width: f.music.search, size: lockable } : { width: f.music.popup }), top, cards: [{ ...card, panel }] }));
   const stack = view.cards[0].cards;
   if (popups.length) stack.push(withPopups(stack.pop(), popups));
   return view;
@@ -2512,6 +2517,9 @@ const ENQUEUE = {
   add: ["Add to the queue", "mdi:playlist-plus", "Tap: add to queue"],
   replace: ["Replace the queue", "mdi:playlist-remove", "Tap: replace the queue"],
 };
+const SEARCH = { track: "tracks", artist: "artists", album: "albums", playlist: "playlists", radio: "radio" }; // the kinds to search for, and where Home Assistant puts what was found
+const SEARCH_MAX = 20; // how many to ask for: Spotify gives no more, and there is no way to ask for the next ones
+const KEYBOARD_MS = 1000; // how long the keyboard may take to go away
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
 const SEEK_MS = 5000; // how long the place a song was dragged to is shown before the player's own counts again
@@ -2523,6 +2531,7 @@ const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
 const REPEAT = { off: ["mdi:repeat-off", "all"], all: ["mdi:repeat", "one"], one: ["mdi:repeat-once", "off"] }; // the icon, and what a tap changes it to
+const RECORD = /:\/\/(audio_source|plugin_source)\//; // the same without stations
 const LIVE = /:\/\/(radio|audio_source|plugin_source)\//; // in the address of something without an end: a station, or a source such as a record player
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
@@ -2611,7 +2620,8 @@ export const autoplaySwitch = (hass, player) => {
   return (device && Object.keys(all).find((id) => id.startsWith("switch.") && all[id].device_id === device && all[id].platform === "music_assistant" && all[id].translation_key === "queue_autoplay")) || "";
 };
 
-const musicCardCss = (pal, f, noNavbar, panel) => {
+const musicCardCss = (pal, f, noNavbar, panel) => (panel === "search" ? lockable : String)(musicCss(pal, f, noNavbar, panel));
+const musicCss = (pal, f, noNavbar, panel) => {
   const m = f.music, inner = vh(f.inner), line = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
   return [
     ...pageCardCss(pal, f, noNavbar),
@@ -2708,6 +2718,23 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     // one that can't be tapped is dimmed, but not the words that say why
     ":is(.item, .pick):disabled span { opacity: 1; }",
     ":is(.item, .pick):disabled :is(.name, .cover, ha-icon) { opacity: 0.6; }",
+    // search: the text box, the kinds, and on a small screen a magnifier that goes back to the text box
+    `.find { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: ${inner}; }`,
+    `.find button { padding: 0 ${vh(f.pad)}; }`,
+    `.find input { all: unset; box-sizing: border-box; min-width: 0; height: ${vh(f.touch)}; min-height: 48px; padding: 0 ${vh(f.pad)}; border-radius: ${BLOCK_RADIUS}; background: ${solidBg(pal, pal.track)}; color: ${pal.text}; ${size(f.read)} -webkit-user-select: text; user-select: text; }`,
+    `.find input:focus { outline: 0.5vh solid ${pal.text}; outline-offset: -0.5vh; }`,
+    `.find input::placeholder { color: ${pal.text}; opacity: 0.8; }`,
+    ".small.found .find { display: none; }",
+    `.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 1.2vh; }`,
+    ".tabs button { padding: 0 1.5vh; }",
+    ".tabs .on, .tabs .on span { text-decoration: underline; text-decoration-thickness: 0.6vh; text-underline-offset: 1vh; }",
+    `.pager.kinds.four { grid-template-columns: ${vh(f.touch * 1.6)} minmax(0, 1fr) ${vh(f.touch * 1.3)} ${vh(f.touch * 1.6)}; }`,
+    `.pager.turn { grid-template-columns: ${vh(f.touch * 2)} minmax(0, 1fr) ${vh(f.touch * 2)}; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    ".bar.full { grid-auto-columns: auto; }", // as wide as their words need
+    `.bar .magnify { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    // the keyboard is open: only the text box, just above it
+    ":host([typing]) { height: auto; }",
+    ":host([typing]) .side { display: none; }",
     `.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: ${vh(f.gap)}; text-align: center; }`,
     `.empty button { padding: 0 ${vh(f.pad)}; }`,
   ].join("\n");
@@ -2722,6 +2749,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("style", "", musicCardCss({ ...DEFAULT_PALETTE, ...config.palette }, this._form, config.no_navbar, config.panel), this.shadowRoot);
     const page = this._el("div", "page", "", this.shadowRoot);
     if (this._small) page.classList.add("small");
+    this._input = null;
+    if (config.panel === "search") this._drawFind(page);
     if (config.panel) this._side = this._el("div", "side", "", page);
     else {
       this._bar = this._el("div", "bar", "", page);
@@ -2763,6 +2792,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
     this._learned = null; // see _learn
+    this._asked = null; // { words, pages }, what was searched for; pages: what was found of each kind, { items } or { failed }, or null while it is searched for
+    if (this._input) this._input.value = "";
+    this._unlock();
   }
 
   set hass(hass) {
@@ -2829,13 +2861,13 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const stop = () => clearTimeout(this._hold);
     box.addEventListener("pointerdown", (ev) => {
       stop();
-      if (ev.target.closest("button:enabled:not(.pick)")) { this._held = false; return; }
+      if (ev.target.closest("button:enabled:not(.pick), input")) { this._held = false; return; }
       const entityId = ev.target.closest(".row")?.dataset.entity || this._entity;
       this._held = false;
       this._hold = setTimeout(() => { this._held = true; this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId } })); }, HOLD_MS);
     });
     for (const type of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(type, stop);
-    box.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    box.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input")) ev.preventDefault(); });
   }
 
   // Draws a part of the page again when something other than a volume changed in it; volumes are only written.
@@ -2860,6 +2892,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
     if (panel === "modify") this._part("side", this._side, this._modify(players, online), (v) => this._drawModify(v));
     if (panel === "favorites" && this._config.favorites?.length) this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
+    if (panel === "search") this._part("side", this._side, this._results(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawSearch(v));
     const again = panel && panel !== "queue" ? 0 : this._readQueue(real, online);
     if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     if (!panel) this._updatePage(players, online, real);
@@ -2873,7 +2906,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._main.classList.toggle("split", split);
     if (this._side) this._side.hidden = !split;
     if (split) this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
-    const panels = [this._config.favorites?.length && "favorites", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), auto = this._stateOf(this._autoplay), order = this._order();
+    const panels = [this._config.favorites?.length && "favorites", this._config.search && "search", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), auto = this._stateOf(this._autoplay), order = this._order();
     this._part("bar", this._bar, { panels, auto: auto && !this._small && { on: (this._modes.get(this._autoplay)?.value ?? auto.state) === "on", ready: online && ["on", "off"].includes(auto.state) && !["unavailable", "off"].includes(real) && !this._empty(this._entity) && order.queued && order.repeat === "off" } }, (v) => this._drawBar(v)); // a small screen has no room for it
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
@@ -2906,7 +2939,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _drawBar({ panels, auto }) {
     this._bar.hidden = !panels.length && !auto;
-    for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => this._goTo(MUSIC_PANELS[panel].hash));
+    this._bar.classList.toggle("full", panels.includes("search"));
+    for (const panel of panels) {
+      const { name, icon, hash } = MUSIC_PANELS[panel], open = () => this._goTo(hash);
+      if (panel === "search" && this._small) this._iconButton(this._bar, icon, name, "second magnify", true, open); // no room for the word
+      else this._button(this._bar, name, "second", true, open);
+    }
     // Music Assistant doesn't take it while repeat is on
     if (auto) this._modeButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on, auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
   }
@@ -3141,14 +3179,14 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   // A favourite's address often only says "library". If no provider seen so far has its cover, one small search shows which there are. Only while
-  // Favourites is open, and once each time. True when it found another.
+  // Favourites or Search is open, and once each time (or for each search). True when it found another.
   _learn() {
-    if (!this._open || this._config.panel !== "favorites") return false;
+    if (!this._open || !["favorites", "search"].includes(this._config.panel)) return false;
     return (this._learned ||= (async () => {
-      const before = covers.providers.size, name = [...this._library.values()].flatMap((x) => x.items || [])[0]?.name;
+      const before = covers.providers.size, name = this._asked?.words || [...this._library.values()].flatMap((x) => x.items || [])[0]?.name;
       if (!name || !globalThis.crypto?.subtle) return false;
       try {
-        const { response } = await this._hass.callService("music_assistant", "search", { config_entry_id: this._entry, name, media_type: ["track"], limit: 5 }, undefined, false, true);
+        const { response } = await this._hass.callService("music_assistant", "search", { config_entry_id: await this._server(), name, media_type: ["track"], limit: 5 }, undefined, false, true);
         for (const x of response.tracks || []) coverOf(x, this._config);
       } catch (e) {
         console.warn("Shared Display: the providers could not be read", e);
@@ -3418,6 +3456,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     return { kind, kinds: kinds.length, from, ready: ready && !this._tapped?.busy, alone: this._wholeGroup(), menu: this._menu, tap: this._tap(kind), tapped: this._tapped && { uri: this._tapped.uri, words: this._tapped.words }, page: page || null };
   }
 
+  // Which Music Assistant to ask: the one the player belongs to.
+  async _server() { return (this._entry ||= (await this._hass.callWS({ type: "config/entity_registry/get", entity_id: this._config.entity })).config_entry_id); }
+  _items(list) {
+    return (list || []).map((x) => ({ uri: String(x.uri || ""), name: String(x.name || ""), by: (Array.isArray(x.artists) ? x.artists : []).map((a) => a?.name).filter(Boolean).join(", "), art: coverOf(x, this._config) })).filter((x) => x.uri);
+  }
+
   // Asks for one more than fits, to know whether there is a next page: Music Assistant doesn't give a total.
   async _load(kind, from) {
     const library = this._library, key = `${kind} ${from}`, size = this._form.music.items, hass = this._hass;
@@ -3426,9 +3470,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._loadingKey = key;
     let page;
     try {
-      this._entry ||= (await hass.callWS({ type: "config/entity_registry/get", entity_id: this._config.entity })).config_entry_id;
-      const { response } = await hass.callService("music_assistant", "get_library", { config_entry_id: this._entry, media_type: kind, favorite: true, limit: size + 1, offset: from }, undefined, false, true);
-      const items = response.items.map((x) => ({ uri: String(x.uri || ""), name: String(x.name || ""), by: (Array.isArray(x.artists) ? x.artists : []).map((a) => a?.name).filter(Boolean).join(", "), art: coverOf(x, this._config) })).filter((x) => x.uri);
+      const { response } = await hass.callService("music_assistant", "get_library", { config_entry_id: await this._server(), media_type: kind, favorite: true, limit: size + 1, offset: from }, undefined, false, true);
+      const items = this._items(response.items);
       page = { items: items.slice(0, size), more: response.items.length > size };
     } catch (e) {
       console.warn("Shared Display: the favourites could not be read", e);
@@ -3440,8 +3483,15 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._update();
   }
 
-  // What a tap does. A station plays on its own: nothing in a queue would ever follow it.
-  _tap(kind) { return kind === "radio" || this._config.replace_queue !== false ? "replace" : "add"; }
+  // What a tap does; "choose" opens the menu, so that a stray tap doesn't cut a record off. A station plays on its own: nothing in a queue would
+  // ever follow it. For the same reason a song found while one plays isn't just added.
+  _tap(kind) {
+    const s = this._state, on = ["playing", "starting"].includes(musicKind(s)), id = s?.attributes.media_content_id;
+    if (on && RECORD.test(id)) return "choose";
+    if (kind === "radio") return "replace";
+    if (this._config.panel === "search") return !on ? "play" : LIVE.test(id) ? "choose" : "add";
+    return this._config.replace_queue !== false ? "replace" : "add";
+  }
 
   _drawMenu(x, kind, ready) {
     const close = () => { this._menu = null; this._update(); };
@@ -3473,14 +3523,127 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (page?.failed) this._button(box, "Try again", "", true, go(() => this._library.delete(`${v.kind} ${v.from}`)));
       return;
     }
+    this._drawItems(v, size, icon);
+    this._el("div", "hint", this._hint(v), this._side);
+  }
+
+  // What was read, one under the other, each with its menu.
+  _drawItems(v, size, icon) {
     const rows = this._el("div", "rows", "", this._side);
     rows.style.gridTemplateRows = `repeat(${size}, minmax(0, 1fr))`;
-    for (const x of page.items) {
-      const box = this._el("div", "choice", "", rows), item = this._button(box, "", "item", v.ready, () => this._enqueue(x.uri, v.kind, v.tap));
+    for (const x of v.page.items) {
+      const choose = () => { if (this._held) return; this._menu = x; this._update(); };
+      const box = this._el("div", "choice", "", rows), item = this._button(box, "", "item", v.ready, v.tap === "choose" ? choose : () => this._enqueue(x.uri, v.kind, v.tap));
       this._lines(item.firstChild, x, icon, v.tapped?.uri === x.uri ? v.tapped.words : v.alone ? "Plays here alone" : x.by);
-      this._iconButton(box, "mdi:dots-horizontal", `More for ${x.name}`, "second more", v.ready, go(() => (this._menu = x)));
+      this._iconButton(box, "mdi:dots-horizontal", `More for ${x.name}`, "second more", v.ready, () => { this._menu = x; this._update(); });
     }
-    this._el("div", "hint", v.kind === "radio" ? "Tap: play" : ENQUEUE[v.tap][2], this._side);
+  }
+  _hint(v) { return v.tap === "choose" ? "Tap: choose" : v.kind === "radio" || v.tap === "play" ? "Tap: play" : ENQUEUE[v.tap][2]; }
+
+  /* -- Search. Only when asked to, and each kind when it is first shown. -- */
+
+  // The text box isn't drawn again with the rest, so nothing typed is lost when the music changes.
+  _drawFind(page) {
+    const form = this._el("form", "find", "", page), input = (this._input = this._el("input", "", "", form));
+    Object.assign(input, { type: "text", maxLength: 100, placeholder: "Song, artist or station", autocomplete: "off", enterKeyHint: "search" });
+    input.setAttribute("aria-label", "Search for");
+    for (const type of ["focus", "blur"]) input.addEventListener(type, () => this._keyboard());
+    const button = this._button(form, "Search", "", true, () => this._search());
+    button.addEventListener("mousedown", (ev) => ev.preventDefault()); // the keyboard stays until the tap has counted
+    form.addEventListener("submit", (ev) => { ev.preventDefault(); this._search(); }); // the keyboard's own search key
+  }
+
+  _search() {
+    const words = this._input.value.trim();
+    if (!words) return;
+    Object.assign(this, { _asked: { words, pages: new Map() }, _from: 0, _menu: null, _learned: null });
+    this._input.blur();
+    this._update();
+  }
+
+  // While the keyboard makes the page lower, this pop-up keeps its sizes (see lockable) and only shows the text box.
+  _keyboard = () => {
+    const input = this._input, focused = !!input && this.shadowRoot.activeElement === input;
+    if (focused && !this._tall) {
+      Object.assign(this, { _tall: innerHeight, _wide: innerWidth, _up: false });
+      document.documentElement.style.setProperty("--shared-display-vh", `${innerHeight / 100}px`);
+      window.addEventListener("resize", this._keyboard);
+    }
+    if (!this._tall) return;
+    const up = innerHeight < this._tall * 0.85 && innerWidth === this._wide;
+    if (up) this._up = true;
+    else if (this._up && focused) return input.blur(); // put away with the display's own button; this runs again
+    this.toggleAttribute("typing", up);
+    clearTimeout(this._late);
+    if (!focused && !up) this._unlock();
+    else if (!focused) this._late = setTimeout(() => this._unlock(), KEYBOARD_MS);
+  };
+  _unlock() {
+    if (!this._tall) return;
+    clearTimeout(this._late);
+    this._tall = 0;
+    window.removeEventListener("resize", this._keyboard);
+    document.documentElement.style.removeProperty("--shared-display-vh");
+    this.removeAttribute("typing");
+    this._input?.blur();
+  }
+
+  _results(ready) {
+    const asked = this._asked;
+    if (!asked) return { none: true };
+    const kinds = Object.keys(SEARCH), kind = kinds[this._kind % kinds.length], from = this._from, size = this._form.music.results;
+    if (!asked.pages.has(kind) && this._hass.connected !== false) this._loadSearch(asked, kind);
+    const all = asked.pages.get(kind), page = all && (all.failed ? all : { items: all.items.slice(from, from + size), more: all.items.length > from + size });
+    return { words: asked.words, kind, from, ready: ready && !this._tapped?.busy, alone: this._wholeGroup(), menu: this._menu, tap: this._tap(kind), tapped: this._tapped && { uri: this._tapped.uri, words: this._tapped.words }, page: page || null };
+  }
+
+  async _loadSearch(asked, kind) {
+    asked.pages.set(kind, null);
+    let page;
+    try {
+      const { response } = await this._hass.callService("music_assistant", "search", { config_entry_id: await this._server(), name: asked.words, media_type: [kind], limit: SEARCH_MAX }, undefined, false, true);
+      page = { items: this._items(response[SEARCH[kind]]) };
+    } catch (e) {
+      console.warn("Shared Display: the search failed", e);
+      page = { failed: true };
+    }
+    if (this._asked !== asked) return; // searched for something else, or closed, meanwhile
+    asked.pages.set(kind, page);
+    this._update();
+  }
+
+  _drawSearch(v) {
+    this._side.parentNode.classList.toggle("found", !v.none);
+    this._side.classList.toggle("list", !v.menu);
+    if (v.none) { this._el("div", "", "Type what you want to hear", this._el("div", "empty", "", this._side)); return; }
+    if (v.menu) return this._drawMenu(v.menu, v.kind, v.ready);
+    const [label, icon] = FAVORITES[v.kind], size = this._form.music.results, page = v.page, kinds = Object.keys(SEARCH);
+    const go = (run) => () => { run(); this._update(); }, show = (n) => go(() => { this._kind = n; this._from = 0; }), at = kinds.indexOf(v.kind);
+    const back = (box) => this._iconButton(box, "mdi:chevron-left", "Back", "second", v.from > 0, go(() => (this._from -= size))), next = (box) => this._iconButton(box, "mdi:chevron-right", "Next", "second", !!page?.more, go(() => (this._from += size)));
+    if (this._small) {
+      const top = this._el("div", "pager kinds four", "", this._side);
+      back(top);
+      const turn = this._button(top, label, "second", true, show((at + 1) % kinds.length));
+      turn.setAttribute("aria-label", `${label}. Show another kind`);
+      this._icon(turn.firstChild, "mdi:swap-horizontal");
+      this._iconButton(top, "mdi:magnify", "Search again", "second", true, go(() => (this._asked = null)));
+      next(top);
+    } else {
+      const tabs = this._el("div", "tabs", "", this._side);
+      kinds.forEach((kind, n) => this._button(tabs, FAVORITES[kind][0], n === at ? "on" : "second", true, show(n)).setAttribute("aria-pressed", n === at));
+    }
+    const found = page?.items?.length;
+    if (found) this._drawItems(v, size, icon);
+    else {
+      const box = this._el("div", "empty", "", this._side);
+      this._el("div", "", !page ? "Searching…" : page.failed ? "Couldn't search" : `No ${v.kind === "radio" ? "stations" : label.toLowerCase()} found`, box);
+      if (page?.failed) this._button(box, "Try again", "", true, go(() => this._asked.pages.delete(v.kind)));
+    }
+    if (this._small) { if (found) this._el("div", "hint", this._hint(v), this._side); return; }
+    const turn = this._el("div", "pager turn", "", this._side);
+    back(turn);
+    this._el("div", "hint", found ? this._hint(v) : "", turn);
+    next(turn);
   }
 
   // Until Music Assistant has answered, more taps do nothing. A playlist of 600 songs needs about 11 seconds.
@@ -4666,14 +4829,16 @@ class SharedDisplayEditor extends HTMLElement {
       [
         { name: "favorites", label: "Favourites to show", selector: { select: { multiple: true, mode: "list", options: Object.entries(FAVORITES).map(([value, [label]]) => ({ value, label })) } } },
         { name: "replace_queue", label: "Favourites replace the queue", selector: { boolean: {} } },
+        { name: "search", label: "Search", selector: { boolean: {} } },
         { name: "music_address", label: "Music Assistant address (optional)", selector: { text: {} } },
         { name: "picture_hosts", label: "Picture addresses (optional)", selector: { text: { multiple: true } } },
       ],
       m,
-      (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, music_address: String(v.music_address || "").trim(), picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
+      (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, search: v.search === true, music_address: String(v.music_address || "").trim(), picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
     );
     this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
-    this._el("p", "note", "The covers of favourites and of songs in the queue don't come through Home Assistant. With Music Assistant's address filled in, such as https://music.example, this display loads them from there. It must be an address this display can open, and Home Assistant itself must be opened over https.", body);
+    this._el("p", "note", "Search adds a button that finds songs, artists, albums, playlists and radio in Music Assistant. It needs a screen with a keyboard.", body);
+    this._el("p", "note", "The covers of favourites, of songs in the queue and of what you search for don't come through Home Assistant. With Music Assistant's address filled in, such as https://music.example, this display loads them from there. It must be an address this display can open, and Home Assistant itself must be opened over https.", body);
     this._el("p", "note", "Picture addresses are for covers Music Assistant can't give, such as https://covers.example/. The display then loads them straight from that service, which sees the display's internet address. Nothing else is contacted. A cover from anywhere else is an icon.", body);
   }
 

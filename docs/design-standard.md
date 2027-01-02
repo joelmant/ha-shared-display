@@ -2,7 +2,7 @@
 
 What a shared display built with this strategy should look like and how it should behave. A shared display is a wall tablet, a small Raspberry Pi screen or a smart display that several people use, often from across the room.
 
-- Describes **v0.8.1** ("Now") and what later releases must reach ("Standard").
+- Describes **v0.9.0** ("Now") and what later releases must reach ("Standard").
 - Rules have IDs (`T-1`, `L-3`). Quote the ID in commits and reviews.
 - `vh` is 1% of the screen height. Pixels are CSS pixels.
 - Example sizes in pixels are for the reference sizes in L-1: `tablet` 1340 × 800, `small` 788 × 394.
@@ -12,7 +12,7 @@ What a shared display built with this strategy should look like and how it shoul
 
 | Mark | Meaning |
 |---|---|
-| No mark | Read from the v0.8.1 strategy code |
+| No mark | Read from the v0.9.0 strategy code |
 | **[Card]** | What a third-party card does by itself. Checked in Bubble Card 3.4.3 and Navbar Card 1.8.0. Can change when the card is updated |
 | **[Trial]** | Seen on one 1340 × 800 tablet with a glass-style theme, December 2026. **Not in the strategy code, and not proof of how it behaves elsewhere.** Check again before relying on it |
 
@@ -22,7 +22,7 @@ Numbers in the "Standard" column and in the rules are design targets. The `table
 
 ### Where values come from now
 
-| Kind | Now (v0.8.1) | Source in `dist/shared-display-strategy.js` |
+| Kind | Now (v0.9.0) | Source in `dist/shared-display-strategy.js` |
 |---|---|---|
 | Colours | Five, from the chosen colour scheme or picked from the background picture. The user can change each one in the wizard | `SCHEMES`, `resolvePalette()`, `paletteFromClusters()`, `applyPaletteOverride()` |
 | Panel colours | Worked out from those five, and darkened (dark set) or lightened (light set) until text is readable | `panelBg()`, `solidBg()`, `darkenFor()`, `lightenFor()` |
@@ -103,7 +103,7 @@ All components follow these rules:
 
 ### Clock header
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | Advanced Digital Clock | Same |
 | Size | Beside blocks: time 19vh, date 5vh (`small`: 26vh and 9vh, with a short date). Clock only: time 29vh, date 7vh (`small`: 32vh and 9vh) | Time at least `glance`, date at least `read` |
@@ -114,7 +114,7 @@ All components follow these rules:
 
 ### Room and control tile
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `button` type | Same |
 | Size | One quadrant (4 rows, 42.5vh with the navbar), or half a quadrant | Same grid |
@@ -128,7 +128,7 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Sensor tile
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | Mini Graph Card for a graph, Bubble Card for a value | Same |
 | Size | Graph: a full quadrant. Value: full or half | Same |
@@ -139,21 +139,21 @@ On a full tile the name is in the top right corner and the state in the bottom r
 
 ### Media tile (Music Assistant and other players)
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | Bubble Card, `media-player` type | Same, or Home Assistant's own media control card |
 | Size | Full quadrant, or half with play/pause only | Same |
 | Padding | `pad` (3vh) on all sides, `inner` (2vh) between buttons | `pad` (3vh) on all sides, `inner` (2vh) between buttons |
-| Text | Full tile: name 4.6vh, state 4.3vh. Half tile: both 4.3vh. Track title and artist are hidden on purpose | Title and artist shown on a full tile while playing |
+| Text | Full tile: name 4.6vh, state 4.3vh. Half tile: both 4.3vh. A full tile also shows the track's title and artist, at `read`. On `small` it has room for two lines: the title and the state | Title and artist shown on a full tile while playing |
 | Buttons | 8vh high, 13vh on `small` | 8vh on `tablet` (64px), 13vh on `small` (51px) |
 | Radius | `3vh`; buttons `999px` | T-4 |
-| States | Cover art behind a full tile while playing. A details arrow when idle. Pressed and unavailable as C-1 | Playing, paused and idle each shown in words and by the play/pause icon. Unavailable as C-1 |
+| States | Cover art behind a full tile while playing, weakened until the text reads (T-3). Holding the tile opens the details. Pressed and unavailable as C-1 | Playing, paused and idle each shown in words and by the play/pause icon. Unavailable as C-1 |
 
 Cards that load code, fonts or CSS from outside the Home Assistant server are not used.
 
 ### Navbar
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | Navbar Card, floating, right side | Same |
 | Size | `tablet`: 68px buttons, 36px icons, up to 7 buttons. `small`: 56px buttons, 28px icons, up to 5. 8px gap | `tablet`: 68px buttons, up to 7. `small`: 56px buttons, up to 5. Extra pages go into "More" |
@@ -177,7 +177,7 @@ The highlight changes with the colour scheme. With colours from the picture, `ac
 
 ### Lights page
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | The room and control tile | Same |
 | Opened by | The navbar light button, when `light_action` is `page`. It can also be a start page. There is no Lights page while the navbar is hidden | Same |
@@ -187,7 +187,7 @@ The highlight changes with the colour scheme. With colours from the picture, `ac
 
 ### Timer page
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | With timer helpers: the strategy's own card. Without: Simple Timer Card, whose running view has its own sizes (gap 31) | Timer helpers |
 | Number | Up to 3 timers on `tablet`, 2 on `small`, from `pages.timer.entities` | Same |
@@ -203,9 +203,24 @@ The highlight changes with the colour scheme. With colours from the picture, `ac
 
 The rows after "Card" describe the page with timer helpers. The countdown uses the display's own clock, so a wrong clock shows a wrong time.
 
+### Music page
+
+| | Now (v0.9.0) | Standard |
+|---|---|---|
+| Card | The strategy's own card. Favourites, Speakers, Modify and, on `small`, Queue are Bubble Card pop-ups that hold the same card | Same |
+| Player | One Music Assistant player, from `pages.music.entity`. Another speaker can be chosen under Speakers; the page goes back to its own player when it is opened again | Same |
+| Layout | More than one song in the queue: on `tablet`, what is playing on the left and the queue on the right; on `small`, what is playing, with a Queue button. A radio station or a single song fills the page | Same. No scrolling |
+| Queue | From the current song on, in pages. A tap jumps to a song. 30 seconds after the last tap on its arrows it goes back to the current song. It is read again every 30 seconds while music plays or is paused | Same |
+| Favourites | In pages, one kind at a time. A line under the list says what a tap does; the three dots offer the other choices. The pop-up closes once the music has started | Same |
+| Speakers | Name, state and volume for each. Modify adds and removes speakers, and a button that also turns a speaker on says so | Same |
+| Text and buttons | At least `read` and `touch` | T-6, L-5 |
+| Radius | `3vh`; buttons `999px` | T-4 |
+| States | Playing, Starting, Paused, Idle, Off and Unavailable in words. A favourite, a jump or a speaker change that fails says so for 10 seconds where it was tapped. Play says "It didn't start. Try again" if no music starts in 15 seconds. Home Assistant shows its own message when it refuses another button. A record is not recognised yet (gap 42) | C-1 |
+| Covers | What is playing: through Home Assistant. Favourites and the queue: only from the addresses in `pages.music.picture_hosts`, which is empty by default. Otherwise an icon | Same |
+
 ### Climate pop-up
 
-| | Now (v0.8.1) | Standard |
+| | Now (v0.9.0) | Standard |
 |---|---|---|
 | Card | `tablet`: Home Assistant's thermostat card in a Bubble Card pop-up. `small`: Bubble Card, `climate` type | Same |
 | Colours | The panel and text of the set in use, with no see-through. Heating and cooling have their own tints | T-2, T-3, T-7 |
@@ -335,18 +350,24 @@ The strategy itself needs no modules.
 
 ## 8. Gap list
 
-Where v0.8.1 doesn't meet the standard. Numbers are never reused.
+Where v0.9.0 doesn't meet the standard. Numbers are never reused.
 
-| # | Gap in v0.8.1 | Rules | Release |
+| # | Gap in v0.9.0 | Rules | Release |
 |---|---|---|---|
-| 19 | Media tile hides title and artist. No music page | Media tile | J-3 |
 | 20 | Home cards can't be shown or hidden by Home Assistant | N-2 | J-6/J-7 |
 | 21 | No supported way for Home Assistant to choose a display's page | D-4 | J-6/J-7 |
 | 31 | Cameras, Baby monitor and, without timer helpers, the running timer view still have some sizes of their own. That view's countdown is 7vh, below `glance` | T-1, L-6 | Not planned |
 | 32 | `auto` is read when the page loads. A change of light or dark mode shows after a reload | T-7 | Not planned: following it live needs a hook Home Assistant has deprecated |
 | 33 | One image brightness for both sets, so a brighter picture in light mode is also brighter in dark mode with `auto` | T-3, T-7 | Not planned |
 | 39 | On `small`, the text in the Climate pop-up's opened mode and fan lists is smaller than `read` | L-6 | To decide |
-| 41 | On a 4:3 `tablet` screen, "Time's up" with one timer is wider than its panel and is cut off | L-6 | To decide |
+| 42 | While a record or another live source plays, the Music page may have no title, and buttons that do nothing | Music page | v0.11.0 |
+
+### Closed in v0.9.0 (J-3)
+
+| # | Gap in v0.8.1 | How it was closed |
+|---|---|---|
+| 19 | Media tile hid title and artist. No music page | A full tile shows both. There is a Music page for a Music Assistant player |
+| 41 | On a 4:3 `tablet` screen, "Time's up" with one timer was wider than its panel and was cut off | The text is also limited by the width of the page |
 
 ### Closed in v0.8.1
 

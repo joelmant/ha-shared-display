@@ -7,7 +7,7 @@
  * reachable at /<dashboard>/setup afterwards.
  */
 
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const STRATEGY_TYPE = "custom:shared-display";
 
 /* ------------------------------------------------------------------ */
@@ -150,7 +150,7 @@ const DEFAULT_CONFIG = {
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
     // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
-    // picture_hosts: the addresses favourites' covers may be loaded from. Any other cover is an icon.
+    // picture_hosts: the addresses the covers of favourites and queued songs may be loaded from. Any other cover is an icon.
     music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
@@ -191,10 +191,10 @@ const DEPENDENCIES = [
   { element: "mushroom-chips-card", name: "Mushroom", repo: "piitaya/lovelace-mushroom", pages: ["home"] },
   { element: "navbar-card", name: "Navbar Card", repo: "joseluis9595/lovelace-navbar-card", pages: ["home", "baby", "cameras", "climate", "weather", "calendar", "timer", "timers", "music", "shopping", "lights"] },
   { element: "simple-timer-card", name: "Simple Timer Card", repo: "eyalgal/simple-timer-card", pages: ["timer"] },
-  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "lights"] },
+  { element: "bubble-card", name: "Bubble Card", repo: "Clooos/Bubble-Card", pages: ["home4", "climate", "music", "lights"] },
   { element: "mini-graph-card", name: "Mini Graph Card", repo: "kalkih/mini-graph-card", pages: ["homegraph"] },
   // ("timer" is the Timer page without timer helpers; with them it is "timers", drawn by this file's own card)
-  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "shopping", "lights"] },
+  { element: "card-mod", name: "card-mod", repo: "thomasloven/lovelace-card-mod", pages: ["home", "climate", "weather", "calendar", "timer", "music", "shopping", "lights"] },
   { element: "calendar-card-pro", name: "Calendar Card Pro", repo: "alexpfau/calendar-card-pro", pages: ["calendar"] },
   { element: "advanced-camera-card", name: "Advanced Camera Card", repo: "dermotduffy/advanced-camera-card", pages: ["baby", "cameras"] },
 ];
@@ -1190,8 +1190,31 @@ function graphBlock(entity, name, rows, pal, icon, device) {
 }
 
 // A media player in the block layout. In a double wide slot (a quadrant of its own) it is Bubble Card's full media player (cover art as the
-// background, play/pause and power buttons along the bottom); where it shares a quadrant it only shows the name and play/pause.
+// background, the track's title and artist, play/pause and power buttons along the bottom); where it shares a quadrant it only shows the name
+// and play/pause. Holding it opens the player's details.
 const WIDE_BLOCKS = new WeakSet(); // blocks that fill a quadrant of their own (like the weather block and graphs)
+// The cover art behind the tile's text. In a dark scheme it is darkened; in both it is only as strong (at most half, as Bubble Card has it)
+// as the text can take on a white or a black cover (4.5:1).
+export const coverArt = (pal) => {
+  const top = pal.light ? 255 : 128, panel = panelBg(pal).match(/\d+/g).slice(0, 3).map(Number), text = hexRgb(pal.text);
+  const reads = (a) => [0, top].every((c) => contrastRatio(panel.map((v) => v + (c - v) * a), text) >= 4.5);
+  let opacity = 0.5;
+  while (opacity > 0.05 && !reads(opacity)) opacity = Math.round((opacity - 0.05) * 100) / 100;
+  return { opacity, brightness: pal.light ? 1 : 0.5 };
+};
+const mediaTitleCss = (pal, f) => {
+  const small = f === FORMS.small, art = coverArt(pal), playing = '.bubble-name-container[style*="none"]'; // Bubble hides the name while it shows a title
+  return [
+    // beside the icon: the name and state, and under them the title and artist while there are any. A small tile has room for two lines: the title and the state
+    ".bubble-content-container { display: grid !important; grid-template-columns: auto minmax(0, 1fr) !important; }",
+    ".bubble-main-icon-container { grid-area: 1 / 1 / 3 / 2; }",
+    `.bubble-media-info-container { grid-column: 2; margin: 0 ${vh(f.pad)} 0 ${vh(f.inner)} !important; gap: 0 !important; justify-content: flex-start !important; text-align: right !important; }`,
+    `.bubble-title, .bubble-artist { width: 100%; margin: 0 !important; justify-content: flex-end !important; ${tileText(f.read, pal)} }`,
+    ".bubble-title { font-weight: 600 !important; }",
+    ...(small ? [".bubble-artist { display: none !important; }", `${playing} .bubble-name { display: none !important; }`, `${playing} { grid-row: 2; margin-top: 0 !important; }`, `.bubble-media-info-container { grid-row: 1; margin-top: ${vh(f.pad)} !important; }`] : []),
+    `.bubble-cover-background { opacity: ${art.opacity} !important; filter: blur(50px) brightness(${art.brightness}) !important; }`,
+  ];
+};
 const mediaStyles = (pal, f, wide) => [
   `ha-card { --bubble-border-radius: ${BLOCK_RADIUS}; --bubble-media-player-border-radius: ${BLOCK_RADIUS}; --bubble-icon-color: ${pal.text}; --bubble-media-player-buttons-border-radius: ${PILL}; --bubble-main-buttons-background-color: transparent; --bubble-media-player-play-pause-icon-color: ${pal.text}; }`,
   `ha-card, .bubble-container, .bubble-media-player-container, .bubble-background { border-radius: ${BLOCK_RADIUS} !important; overflow: hidden; }`,
@@ -1206,10 +1229,10 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-name-container { flex: 1 !important; min-width: 0 !important; margin: ${vh(f.pad)} ${vh(f.pad)} 0 ${vh(f.inner)} !important; text-align: right !important; display: block !important; }`,
   `.bubble-name { display: block !important; ${tileText(wide ? f.name : f.read, pal)} }`,
   `.bubble-state { display: block !important; ${tileText(f.read, pal)} }`,
-  `.bubble-title, .bubble-artist { color: ${pal.text} !important; }`,
-  // never the track title and artist: the block always shows its name and state, even while something plays (Bubble swaps them for the title)
-  ".bubble-media-info-container, .bubble-title, .bubble-artist { display: none !important; }",
+  // the block always shows its name and state (Bubble swaps them for the track's title and artist). Only a wide one has room for those too
+  ...(wide ? [] : [".bubble-media-info-container, .bubble-title, .bubble-artist { display: none !important; }"]),
   ".bubble-name-container, .bubble-name, .bubble-state { display: block !important; visibility: visible !important; opacity: 1 !important; }",
+  ...(wide ? mediaTitleCss(pal, f) : []),
   // the buttons along the bottom: round, with the palette's accent colour on play / pause
   `.bubble-buttons-container { padding: 0 ${vh(f.pad)} ${vh(f.pad)} !important; gap: ${vh(f.inner)} !important; }`,
   `.bubble-media-button { height: ${vh(f.touch)} !important; border-radius: ${PILL} !important; background: ${rgbaOf(pal.accent, 0.3)} !important; }`,
@@ -1244,11 +1267,7 @@ function mediaBlock(b, rows, pal, f, wide) {
   };
   if (b.name) card.name = b.name;
   if (b.icon) card.icon = b.icon;
-  if (wide) {
-    // while nothing is playing there is a chevron that opens the player's details
-    card.sub_button.bottom = [{ name: "Controls", justify_content: "flex-end", group: [{ visibility: [{ entity: e, condition: "state", state: ["off", "unknown", "idle", "standby"] }], name: "More info", icon: "mdi:chevron-right", show_background: false, state_background: false, fill_width: false }] }];
-    WIDE_BLOCKS.add(card);
-  }
+  if (wide) WIDE_BLOCKS.add(card);
   return card;
 }
 
@@ -2380,6 +2399,8 @@ class SharedDisplayTimerCard extends SharedDisplayCard {
       // beside the name and the buttons, words and lengths of an hour or more need smaller characters, but never below `glance`
       const long = r.kind === "done" ? 0.75 : { 7: 0.83, 8: 0.72 }[timerText(length).length] || 1;
       time.style.fontSize = vh(shown.length === 1 ? count : Math.max(this._form.glance, count * long));
+      // alone, "Time's up" is as wide as the page: on a narrower screen (4:3) the width decides. 20vh and 4.66 leave room for the navbar and padding
+      if (shown.length === 1 && r.kind === "done") time.style.fontSize = `min(${vh(count)}, (100vw - 20vh) / 4.66)`;
       if ((ticking && length >= 3600) || r.kind === "done") row.classList.add("long");
       if (r.kind === "unavailable") continue;
       const actions = this._el("div", "actions", "", row);
@@ -2478,7 +2499,7 @@ const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: 
 const SAID_MS = 10000; // how long "Couldn't add" stays
 const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
-const PLAY_MS = 30000; // how long Music Assistant may take to queue something: a playlist of 600 songs needs about 11 seconds
+const PLAY_MS = 30000; // how long the music may take to start after a jump
 // What can be done with a favourite: the words in its menu, the icon, and what a tap is said to do.
 const ENQUEUE = {
   play: ["Play now", "mdi:play"],
@@ -2748,7 +2769,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (this._members().includes(id) === c.add || (c.failed && now >= c.until)) this._changes.delete(id);
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
     }
-    if (this._tapped && now >= this._tapped.until) this._tapped = null;
+    if (this._tapped && !this._tapped.busy && now >= this._tapped.until) this._tapped = null;
     if (this._back && now >= this._back) this._back = this._ahead = 0;
     if (this._landed(now, real)) return this._goTo(""); // a small screen: back to what is playing
     const online = this._hass.connected !== false, panel = this._config.panel;
@@ -2985,19 +3006,19 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   /* -- The queue: to look at and jump ahead in; Home Assistant can't move or remove a song in it -- */
 
   // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
-  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays. Gives the time of the next read.
+  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. Gives the time of the next read.
   _readQueue(real, online) {
     const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`;
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
-    if (!a.active_queue) { q.data = null; return 0; } // nothing, or something that doesn't come from Music Assistant's queue
-    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && (q.song !== song || now >= q.next)))) {
+    if (!a.active_queue) { Object.assign(q, { data: null, due: true }); return 0; } // unavailable, nothing, or something that doesn't come from Music Assistant's queue
+    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && q.song !== song) || ((live || !q.data) && now >= q.next))) {
       // just after a change of song the queue can still be on the one before, so it is read once more
       q.check = q.song !== song && live;
       Object.assign(q, { busy: true, due: false, song });
       this._loadQueue(q, entity);
     }
-    return live && !q.busy && !q.jump?.busy && online ? q.next : 0;
+    return (live || !q.data) && !q.busy && !q.jump?.busy && online ? q.next : 0;
   }
 
   async _loadQueue(q, entity) {
@@ -3157,11 +3178,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("div", "hint", v.kind === "radio" ? "Tap: play" : ENQUEUE[v.tap][2], this._side);
   }
 
-  // Until Music Assistant has answered, more taps do nothing.
+  // Until Music Assistant has answered, more taps do nothing. A playlist of 600 songs needs about 11 seconds.
   async _enqueue(uri, kind, option) {
     if (this._held || this._tapped?.busy) return;
     const entity = this._entity, starts = option === "play" || option === "replace", library = this._library;
-    const tapped = (this._tapped = { uri, busy: true, words: starts ? "Starting…" : "Adding…", until: Date.now() + PLAY_MS });
+    const tapped = (this._tapped = { uri, busy: true, words: starts ? "Starting…" : "Adding…" });
     this._update();
     const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: option });
     if (done) for (const card of music.cards) { card._queue.due = true; card._update(); }
@@ -4345,7 +4366,7 @@ class SharedDisplayEditor extends HTMLElement {
       (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
     );
     this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
-    this._el("p", "note", "The covers of favourites don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, favourites show an icon.", body);
+    this._el("p", "note", "The covers of favourites and of songs in the queue don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, they show an icon.", body);
   }
 
   // The player and the others to offer, for the dashboard or for one display (where a blank one means the dashboard's).

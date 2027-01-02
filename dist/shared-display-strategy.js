@@ -2588,7 +2588,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.row.member { grid-template-columns: minmax(0, 1fr) ${vh(f.read * 8.5)}; padding-left: ${vh(f.pad)}; }`,
     ".member .join { min-width: 0; width: 100%; }",
     ".member .words { min-width: 0; }",
-    `.member .name { ${line} font-weight: 600; }`,
+    `.member .name { font-weight: 600; ${f === FORMS.small ? line : "overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere;"} }`, // a small screen has room for one line
     `.pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: ${inner}; }`,
     // favourites
     `.pager.kinds { grid-template-columns: ${vh(f.touch * 1.6)} minmax(0, 1fr) ${vh(f.touch * 1.6)}; text-align: center; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,

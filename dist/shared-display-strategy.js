@@ -1190,8 +1190,31 @@ function graphBlock(entity, name, rows, pal, icon, device) {
 }
 
 // A media player in the block layout. In a double wide slot (a quadrant of its own) it is Bubble Card's full media player (cover art as the
-// background, play/pause and power buttons along the bottom); where it shares a quadrant it only shows the name and play/pause.
+// background, the track's title and artist, play/pause and power buttons along the bottom); where it shares a quadrant it only shows the name
+// and play/pause. Holding it opens the player's details.
 const WIDE_BLOCKS = new WeakSet(); // blocks that fill a quadrant of their own (like the weather block and graphs)
+// The cover art behind the tile's text. In a dark scheme it is darkened; in both it is only as strong (at most half, as Bubble Card has it)
+// as the text can take on a white or a black cover (4.5:1).
+export const coverArt = (pal) => {
+  const top = pal.light ? 255 : 128, panel = panelBg(pal).match(/\d+/g).slice(0, 3).map(Number), text = hexRgb(pal.text);
+  const reads = (a) => [0, top].every((c) => contrastRatio(panel.map((v) => v + (c - v) * a), text) >= 4.5);
+  let opacity = 0.5;
+  while (opacity > 0.05 && !reads(opacity)) opacity = Math.round((opacity - 0.05) * 100) / 100;
+  return { opacity, brightness: pal.light ? 1 : 0.5 };
+};
+const mediaTitleCss = (pal, f) => {
+  const small = f === FORMS.small, art = coverArt(pal), playing = '.bubble-name-container[style*="none"]'; // Bubble hides the name while it shows a title
+  return [
+    // beside the icon: the name and state, and under them the title and artist while there are any. A small tile has room for two lines: the title and the state
+    ".bubble-content-container { display: grid !important; grid-template-columns: auto minmax(0, 1fr) !important; }",
+    ".bubble-main-icon-container { grid-area: 1 / 1 / 3 / 2; }",
+    `.bubble-media-info-container { grid-column: 2; margin: 0 ${vh(f.pad)} 0 ${vh(f.inner)} !important; gap: 0 !important; justify-content: flex-start !important; text-align: right !important; }`,
+    `.bubble-title, .bubble-artist { width: 100%; margin: 0 !important; justify-content: flex-end !important; ${tileText(f.read, pal)} }`,
+    ".bubble-title { font-weight: 600 !important; }",
+    ...(small ? [".bubble-artist { display: none !important; }", `${playing} .bubble-name { display: none !important; }`, `${playing} { grid-row: 2; margin-top: 0 !important; }`, `.bubble-media-info-container { grid-row: 1; margin-top: ${vh(f.pad)} !important; }`] : []),
+    `.bubble-cover-background { opacity: ${art.opacity} !important; filter: blur(50px) brightness(${art.brightness}) !important; }`,
+  ];
+};
 const mediaStyles = (pal, f, wide) => [
   `ha-card { --bubble-border-radius: ${BLOCK_RADIUS}; --bubble-media-player-border-radius: ${BLOCK_RADIUS}; --bubble-icon-color: ${pal.text}; --bubble-media-player-buttons-border-radius: ${PILL}; --bubble-main-buttons-background-color: transparent; --bubble-media-player-play-pause-icon-color: ${pal.text}; }`,
   `ha-card, .bubble-container, .bubble-media-player-container, .bubble-background { border-radius: ${BLOCK_RADIUS} !important; overflow: hidden; }`,
@@ -1206,10 +1229,10 @@ const mediaStyles = (pal, f, wide) => [
   `.bubble-name-container { flex: 1 !important; min-width: 0 !important; margin: ${vh(f.pad)} ${vh(f.pad)} 0 ${vh(f.inner)} !important; text-align: right !important; display: block !important; }`,
   `.bubble-name { display: block !important; ${tileText(wide ? f.name : f.read, pal)} }`,
   `.bubble-state { display: block !important; ${tileText(f.read, pal)} }`,
-  `.bubble-title, .bubble-artist { color: ${pal.text} !important; }`,
-  // never the track title and artist: the block always shows its name and state, even while something plays (Bubble swaps them for the title)
-  ".bubble-media-info-container, .bubble-title, .bubble-artist { display: none !important; }",
+  // the block always shows its name and state (Bubble swaps them for the track's title and artist). Only a wide one has room for those too
+  ...(wide ? [] : [".bubble-media-info-container, .bubble-title, .bubble-artist { display: none !important; }"]),
   ".bubble-name-container, .bubble-name, .bubble-state { display: block !important; visibility: visible !important; opacity: 1 !important; }",
+  ...(wide ? mediaTitleCss(pal, f) : []),
   // the buttons along the bottom: round, with the palette's accent colour on play / pause
   `.bubble-buttons-container { padding: 0 ${vh(f.pad)} ${vh(f.pad)} !important; gap: ${vh(f.inner)} !important; }`,
   `.bubble-media-button { height: ${vh(f.touch)} !important; border-radius: ${PILL} !important; background: ${rgbaOf(pal.accent, 0.3)} !important; }`,
@@ -1244,11 +1267,7 @@ function mediaBlock(b, rows, pal, f, wide) {
   };
   if (b.name) card.name = b.name;
   if (b.icon) card.icon = b.icon;
-  if (wide) {
-    // while nothing is playing there is a chevron that opens the player's details
-    card.sub_button.bottom = [{ name: "Controls", justify_content: "flex-end", group: [{ visibility: [{ entity: e, condition: "state", state: ["off", "unknown", "idle", "standby"] }], name: "More info", icon: "mdi:chevron-right", show_background: false, state_background: false, fill_width: false }] }];
-    WIDE_BLOCKS.add(card);
-  }
+  if (wide) WIDE_BLOCKS.add(card);
   return card;
 }
 

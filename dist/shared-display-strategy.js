@@ -2565,6 +2565,12 @@ export const musicPlayers = (music, hass) => {
     .sort((a, b) => gone(a) - gone(b) || a.name.localeCompare(b.name));
 };
 
+// Autoplay ("Don't stop the music") is a switch on the player's own device. It is found by its kind, because its name can be changed.
+export const autoplaySwitch = (hass, player) => {
+  const all = hass?.entities || {}, device = all[player]?.device_id;
+  return (device && Object.keys(all).find((id) => id.startsWith("switch.") && all[id].device_id === device && all[id].platform === "music_assistant" && all[id].translation_key === "queue_autoplay")) || "";
+};
+
 const musicCardCss = (pal, f, noNavbar, panel) => {
   const m = f.music, inner = vh(f.inner), line = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
   return [
@@ -2582,6 +2588,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.controls button { height: ${vh(m.button)}; }`,
     `.mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`, // shuffle and repeat: an icon and a word
     ".mode > span { align-items: center; gap: 0.6vh; }",
+    `.bar .mode > span { gap: ${inner}; }`,
     `.volume { display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.read * 6.5)} minmax(0, 1fr); align-items: center; gap: ${inner}; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     "button span { display: flex; }",
     ".state { flex: none; }",
@@ -2694,7 +2701,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._until = 0;
     this._failed = false;
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
-    this._modes = new Map(); // "entity shuffle" or "entity repeat": { value, until }, what was just chosen
+    this._modes = new Map(); // "player shuffle", "player repeat" or the Autoplay switch: { value, until }, what was just chosen
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
   }
@@ -2743,7 +2750,14 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // With "all" or an area, any player can become available, so every one of them counts.
   _watched() {
     const c = this._config, ids = c.players_from === "area" || c.players_from === "all" ? Object.keys(this._hass.entities || {}).filter((id) => this._hass.entities[id].platform === "music_assistant") : (c.players || []).map((x) => x.entity);
-    return [c.entity, this._entity, ...ids];
+    return [c.entity, this._entity, this._autoplay, ...ids];
+  }
+
+  // The Autoplay switch of the queue that is playing: a speaker that plays in the display's own group uses the group's.
+  get _autoplay() {
+    const own = this._config.entity, queue = (id) => this._stateOf(id)?.attributes.active_queue, player = queue(this._entity) && queue(this._entity) === queue(own) ? own : this._entity, entities = this._hass.entities;
+    if (!this._found || this._found.entities !== entities || this._found.player !== player) this._found = { entities, player, id: autoplaySwitch(this._hass, player) };
+    return this._found.id;
   }
 
   // Holding anything but a button opens the details of the speaker under the finger, or of the player the page controls.
@@ -2795,7 +2809,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._main.classList.toggle("split", split);
     if (this._side) this._side.hidden = !split;
     if (split) this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
-    this._part("bar", this._bar, [this._config.favorites?.length && "favorites", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), (v) => this._drawBar(v));
+    const panels = [this._config.favorites?.length && "favorites", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), auto = this._stateOf(this._autoplay), order = this._order();
+    this._part("bar", this._bar, { panels, auto: auto && !this._small && { on: (this._modes.get(this._autoplay)?.value ?? auto.state) === "on", ready: online && ["on", "off"].includes(auto.state) && !["unavailable", "off"].includes(real) && !this._empty(this._entity) && order.queued && order.repeat === "off" } }, (v) => this._drawBar(v)); // a small screen has no room for it
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
@@ -2804,7 +2819,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
-      can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...this._order(), ...jump,
+      can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...order, ...jump,
     }, (v) => this._drawNow(v));
   }
 
@@ -2822,9 +2837,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); // how Home Assistant says so itself
   }
 
-  _drawBar(panels) {
-    this._bar.hidden = !panels.length;
+  _drawBar({ panels, auto }) {
+    this._bar.hidden = !panels.length && !auto;
     for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => this._goTo(MUSIC_PANELS[panel].hash));
+    // Music Assistant doesn't take it while repeat is on
+    if (auto) this._iconButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on ? "mode" : "mode second", auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
   }
 
   _drawNow(v) {
@@ -2865,11 +2882,16 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   // Quick taps follow on from each other, as with the volume.
-  async _setMode(key, next) {
-    const entity = this._entity, id = `${entity} ${key}`, chosen = { value: next(this._order()), until: Date.now() + VOLUME_MS };
+  _setMode(key, next) {
+    const value = next(this._order());
+    this._choose(`${this._entity} ${key}`, value, "media_player", `${key}_set`, this._entity, { [key]: value });
+  }
+
+  async _choose(id, value, ...action) {
+    const chosen = { value, until: Date.now() + VOLUME_MS };
     this._modes.set(id, chosen);
     this._update();
-    if (!(await this._call("media_player", `${key}_set`, entity, { [key]: chosen.value })) && this._modes.get(id) === chosen) { this._modes.delete(id); this._update(); }
+    if (!(await this._call(...action)) && this._modes.get(id) === chosen) { this._modes.delete(id); this._update(); }
   }
 
   // A cover, or the icon when there is none or it can't be loaded.
@@ -3034,9 +3056,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
   // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. A change of
-  // shuffle or repeat changes the order, or what is in it. Gives the time of the next read.
+  // shuffle, repeat or Autoplay changes the order, or what is in it. Gives the time of the next read.
   _readQueue(real, online) {
-    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`, order = `${a.shuffle} ${a.repeat}`;
+    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`, order = `${a.shuffle} ${a.repeat} ${this._stateOf(this._autoplay)?.state}`;
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
     if (this._queue.order !== order) Object.assign(this._queue, { order, due: true });
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);

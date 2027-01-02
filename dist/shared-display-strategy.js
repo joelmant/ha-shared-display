@@ -2509,6 +2509,8 @@ const ENQUEUE = {
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
+const SEEK_MS = 5000; // how long the place a song was dragged to is shown before the player's own counts again
+const DRAG_PX = 10; // how far a finger must move sideways before it drags the progress bar; a tap does nothing, as it can be meant for the buttons below
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
@@ -2549,7 +2551,7 @@ export const volumeStep = (level, up) => {
   return Math.min(20, Math.max(0, up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1)) / 20;
 };
 
-const CAN = { pause: 1, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
+const CAN = { pause: 1, seek: 2, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
 
 // The players to choose from, as { entity, name }. An area or "all" is read from Home Assistant each time, with unavailable players last.
 export const musicPlayers = (music, hass) => {
@@ -2589,6 +2591,16 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.controls button { height: ${vh(m.button)}; }`,
     `.bar .mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     `.bar .mode > span { align-items: center; gap: ${inner}; }`,
+    // the progress bar: thin, in a row high enough to touch
+    `.seek { height: max(48px, 6vh); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: ${inner}; font-variant-numeric: tabular-nums; white-space: nowrap; }`,
+    ".seek .length { text-align: right; }",
+    ".track { position: relative; height: 100%; display: flex; align-items: center; outline: none; }",
+    ".track.able { cursor: pointer; touch-action: none; }",
+    `.track:focus-visible { outline: 3px solid ${pal.text}; border-radius: 1vh; }`,
+    `.line { flex: 1; height: 1.2vh; border-radius: ${PILL}; overflow: hidden; background: ${solidBg(pal, pal.track)}; }`,
+    `.played { height: 100%; width: 0; background: ${pal.mark || pal.accent}; }`,
+    `.knob { position: absolute; left: 0; width: 3.4vh; height: 3.4vh; margin-left: -1.7vh; border-radius: 50%; background: ${pal.mark || pal.accent}; pointer-events: none; }`,
+    ".track:not(.able) .knob { display: none; }", // it can't be dragged now
     `.volume { display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.read * 6.5)} minmax(0, 1fr); align-items: center; gap: ${inner}; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     "button span { display: flex; }",
     ".state { flex: none; }",
@@ -2687,6 +2699,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _reset() {
     clearTimeout(this._tick);
+    clearTimeout(this._beat);
     clearTimeout(this._hold);
     this._shown = ""; // the player drawn last
     this._first = 0; // the first speaker shown
@@ -2702,6 +2715,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._failed = false;
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
     this._modes = new Map(); // "player shuffle", "player repeat" or the Autoplay switch: { value, until }, what was just chosen
+    this._drag = null; // { song, id, x, y, at }, a finger on the progress bar; at: the second it is dragged to, once it has moved
+    this._sought = null; // { song, at, was, until }, where the song was just dragged to
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
   }
@@ -2815,12 +2830,15 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
     const jump = this._queue.jump?.busy ? { kind: "starting", title: this._queue.jump.name, artist: this._queue.jump.by, art: this._queue.jump.art, jumping: true } : {}; // not every song it passes
-    this._part("now", this._now, {
-      kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
+    const seek = !this._small && current && !empty && !jump.jumping && this._length(); // a small screen has no room for it
+    if (this._drag && (!seek || !online || real !== "playing" || this._drag.song !== this._song)) this._drag = null;
+    if (!this._drag) this._part("now", this._now, { // not under the finger
+      kind, length: seek || 0, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...order, ...jump,
     }, (v) => this._drawNow(v));
+    this._writeSeek();
   }
 
   _part(key, box, view, draw) {
@@ -2858,6 +2876,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
     const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && !v.jumping && v.mode !== "radio"; // a station has nothing to skip to
+    if (v.length) this._drawSeek(info, v.length, ready && v.kind === "playing" && can("seek"));
     const controls = this._el("div", "controls", "", info), ordered = on && v.queued;
     this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", `Shuffle ${v.shuffle ? "on" : "off"}`, v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
@@ -2868,6 +2887,88 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
     this._modeButton(controls, REPEAT[v.repeat][0], `Repeat ${v.repeat}`, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][1]));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
+  }
+
+  get _song() { const a = this._state?.attributes || {}; return `${this._entity} ${a.active_queue} ${a.media_content_id} ${a.media_title}`; }
+
+  // The song's length in seconds, or 0 when there is nothing to show a place in: a station, or a source that doesn't say.
+  _length() {
+    const a = this._state?.attributes || {};
+    return !LIVE.test(a.media_content_id) && a.media_duration > 0 && Number.isFinite(a.media_position) ? Math.floor(a.media_duration) : 0;
+  }
+
+  // Where the song is, in seconds. Home Assistant says where it was at a certain time; while it plays, the rest is counted here.
+  _place() {
+    const a = this._state?.attributes || {}, now = Date.now(), s = this._sought;
+    if (this._drag?.at !== undefined) return this._drag.at;
+    if (s && (now >= s.until || s.song !== this._song || s.was !== a.media_position_updated_at)) this._sought = null;
+    if (this._sought) return s.at;
+    const since = musicKind(this._state) === "playing" ? (now - Date.parse(a.media_position_updated_at)) / 1000 || 0 : 0;
+    return Math.min(this._length(), Math.max(0, a.media_position + since));
+  }
+
+  // Only by dragging: seeking while paused would start the music, so that isn't offered.
+  _drawSeek(box, length, able) {
+    const row = this._el("div", "seek", "", box), total = timerText(length);
+    const at = this._el("div", "at", "", row), track = this._el("div", able ? "track able" : "track", "", row);
+    this._el("div", "played", "", this._el("div", "line", "", track));
+    this._el("div", "knob", "", track);
+    this._el("div", "length", total, row);
+    at.style.minWidth = `${total.length}ch`; // the bar doesn't move while the time changes
+    for (const [k, v] of Object.entries({ role: "slider", "aria-label": "Place in the song", "aria-valuemin": 0, "aria-valuemax": length, "aria-disabled": !able })) track.setAttribute(k, v);
+    if (!able) return;
+    track.tabIndex = 0;
+    const drop = () => { this._drag = null; this._update(); };
+    track.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation(); // holding it doesn't open the details
+      if (this._drag || ev.button) return;
+      this._held = false;
+      this._drag = { song: this._song, id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      try { track.setPointerCapture(ev.pointerId); } catch {} // gone already
+    });
+    track.addEventListener("pointermove", (ev) => {
+      const d = this._drag;
+      if (d?.id !== ev.pointerId) return;
+      const x = Math.abs(ev.clientX - d.x), y = Math.abs(ev.clientY - d.y);
+      if (d.at === undefined && y > DRAG_PX && y >= x) return drop(); // up or down
+      if (d.at === undefined && x <= DRAG_PX) return;
+      const r = track.getBoundingClientRect();
+      d.at = Math.round(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * (length - 1)); // not its very end: Music Assistant may be a second ahead
+      this._writeSeek();
+    });
+    track.addEventListener("pointerup", (ev) => {
+      if (this._drag?.id !== ev.pointerId) return;
+      const { at: to } = this._drag;
+      drop();
+      if (to !== undefined) this._seek(to);
+    });
+    track.addEventListener("pointercancel", (ev) => { if (this._drag?.id === ev.pointerId) drop(); });
+    for (const type of ["touchstart", "mousedown"]) track.addEventListener(type, (ev) => ev.stopPropagation(), { passive: true }); // not a swipe to another page
+    track.addEventListener("keydown", (ev) => {
+      const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[ev.key];
+      if (!by) return;
+      ev.preventDefault();
+      this._seek(Math.round(Math.min(length - 1, Math.max(0, this._place() + by))));
+    });
+  }
+
+  async _seek(at) {
+    const sought = (this._sought = { song: this._song, at, was: this._state?.attributes.media_position_updated_at, until: Date.now() + SEEK_MS });
+    this._writeSeek();
+    if (!(await this._call("media_player", "media_seek", this._entity, { seek_position: at })) && this._sought === sought) { this._sought = null; this._writeSeek(); }
+  }
+
+  // Writes the time and moves the bar, each second while the song plays. Nothing is drawn again or asked for that.
+  _writeSeek() {
+    clearTimeout(this._beat);
+    const row = this.isConnected && this._open && this._now?.querySelector(".seek");
+    if (!row) return;
+    const place = this._place(), length = this._length(), part = `${length ? Math.min(100, (100 * place) / length) : 0}%`, said = timerText(Math.floor(place)), track = row.querySelector(".track");
+    row.querySelector(".at").textContent = said;
+    row.querySelector(".played").style.width = row.querySelector(".knob").style.left = part;
+    track.setAttribute("aria-valuenow", Math.floor(place));
+    track.setAttribute("aria-valuetext", `${said} of ${timerText(length)}`);
+    if (musicKind(this._state) === "playing") this._beat = setTimeout(() => this._writeSeek(), 1000 - ((place * 1000) % 1000) + 10);
   }
 
   // Shuffle and repeat belong to Music Assistant's queue, so other sources don't have them, and something live has no use for them.

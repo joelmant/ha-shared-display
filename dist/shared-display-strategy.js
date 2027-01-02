@@ -7,7 +7,7 @@
  * reachable at /<dashboard>/setup afterwards.
  */
 
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const STRATEGY_TYPE = "custom:shared-display";
 
 /* ------------------------------------------------------------------ */
@@ -150,7 +150,7 @@ const DEFAULT_CONFIG = {
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
     // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
-    // picture_hosts: the addresses favourites' covers may be loaded from. Any other cover is an icon.
+    // picture_hosts: the addresses the covers of favourites and queued songs may be loaded from. Any other cover is an icon.
     music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
@@ -4366,7 +4366,7 @@ class SharedDisplayEditor extends HTMLElement {
       (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
     );
     this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
-    this._el("p", "note", "The covers of favourites don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, favourites show an icon.", body);
+    this._el("p", "note", "The covers of favourites and of songs in the queue don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, they show an icon.", body);
   }
 
   // The player and the others to offer, for the dashboard or for one display (where a blank one means the dashboard's).

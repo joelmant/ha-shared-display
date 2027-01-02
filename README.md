@@ -10,6 +10,7 @@ Turn on the ones you want:
 - **Weather:** current conditions and a daily forecast.
 - **Calendar:** this week's events as a list.
 - **Timer:** quick-start buttons, custom times and a countdown you can read from across the room. With timer helpers, up to 3 timers run at once, or 2 on small screens, and every display shows the same ones.
+- **Music:** what is playing, the queue, favourites and speakers of a Music Assistant player.
 - **Shopping list:** a to-do list sized for touch.
 - **Climate:** a thermostat pop-up opened from the navbar.
 - **Lights:** up to 6 lights, or 4 on small screens, opened from the navbar's light button.
@@ -69,6 +70,24 @@ If a timer ends while Home Assistant is restarting, this automation doesn't run.
 
 **Without helpers,** the page uses the Simple Timer Card. Timers then live in that one browser. Voice timers only show this way, not on a page with helpers.
 
+## Music
+
+The page controls one Music Assistant player through Home Assistant, so you need the **Music Assistant** integration. Choose the player on the wizard's **Music** step: one speaker, or a group player.
+
+**What is playing.** Cover, title, artist, play and pause, previous and next, and volume. A tablet shows the queue beside it; a small screen opens it with a button. A radio station or a single song fills the page, and previous and next are off for radio.
+
+**Queue.** Tap a song to jump to it. The songs in between are skipped, but stay in the queue. Songs can't be moved or removed here.
+
+**Favourites.** Playlists, songs, radio, albums and artists that are favourites in Music Assistant. A tap replaces the queue, or adds to it if you turn **Favourites replace the queue** off. A radio station always plays at once. The three dots offer **Play now**, **Play next**, **Add to the queue** and **Replace the queue**.
+
+**Speakers.** Offer the players you choose, those in an area, or all of them. Each has its own volume, and can be controlled on its own. If Music Assistant allows it, **Modify** adds speakers to the player or removes them:
+
+- For a group player, turn on **Enable dynamic members** in Music Assistant.
+- Changes last until Music Assistant restarts or the group's settings are saved.
+- Adding a speaker that is off turns it on, and perhaps the TV it belongs to. Removing one doesn't turn it off.
+
+**Cover pictures.** The cover of what is playing comes through Home Assistant. Covers of favourites and of songs in the queue don't: the display would load them straight from Music Assistant or from a music service, which then sees the display's internet address. So they show an icon until you list the addresses you allow under **Picture addresses**, such as `https://covers.example/`.
+
 ## Device profiles
 
 - **Tablet:** 8 to 11 inch landscape screens, designed at 1340 x 800.
@@ -104,7 +123,7 @@ Install these from the Marketplace. You only need the ones for the pages you tur
 | Most pages | [card-mod](https://github.com/thomasloven/lovelace-card-mod) |
 | Home | [Mushroom](https://github.com/piitaya/lovelace-mushroom), [Advanced Digital Clock](https://github.com/sierramike/lovelace-advanced-digital-clock) |
 | Home with cards | [Bubble Card](https://github.com/Clooos/Bubble-Card), [Mini Graph Card](https://github.com/kalkih/mini-graph-card) |
-| Climate, Lights | [Bubble Card](https://github.com/Clooos/Bubble-Card) |
+| Climate, Lights, Music | [Bubble Card](https://github.com/Clooos/Bubble-Card) |
 | Calendar | [Calendar Card Pro](https://github.com/alexpfau/calendar-card-pro) |
 | Timer without timer helpers | [Simple Timer Card](https://github.com/eyalgal/simple-timer-card) |
 | Cameras, Baby monitor | [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) |

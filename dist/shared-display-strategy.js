@@ -43,7 +43,7 @@ const FORMS = {
     timer: 8, // text on the quick-start buttons
     timers: { count: [30, 20, 13], buttons: 8 }, // running timers: the height of the countdown with 1, 2 and 3 on the page (so at most 3); buttons: how many fit in the row above them
     climate: { width: 62, dial: 48, temp: 10 }, // the Climate pop-up
-    music: { art: 60, title: 7, lines: 2, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title (and its lines), play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
+    music: { art: 60, title: 7, button: 13, rows: 3, items: 4, popup: 100 }, // the Music page: the cover, the track's title, play/pause, the speakers and favourites shown at a time, and how wide their pop-ups are
   },
   // about 5 inch (reference size 788 x 394)
   small: {
@@ -69,7 +69,7 @@ const FORMS = {
     timer: 9,
     timers: { count: [36, 26], buttons: 4 },
     climate: { width: 150 },
-    music: { art: 42, title: 9, lines: 1, button: 15, rows: 2, items: 2, popup: 176 },
+    music: { art: 42, title: 9, button: 15, rows: 2, items: 2, popup: 176 },
   },
 };
 
@@ -2509,10 +2509,15 @@ const ENQUEUE = {
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
+const SEEK_MS = 5000; // how long the place a song was dragged to is shown before the player's own counts again
+const SOUGHT_MS = 2000; // how long that place is counted on from once the player has answered: Music Assistant reports a wrong one for a moment right after it
+const SCROLL_HOLD_MS = 5000; // how long a title that doesn't fit stands still, at its start and at its end
+const SCROLL_SPEED = 7; // how fast it moves in between, in vh a second
+const DRAG_PX = 10; // how far a finger must move sideways before it drags the progress bar; a tap does nothing, as it can be meant for the buttons below
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
-const REPEAT = { off: ["Off", "mdi:repeat-off", "all"], all: ["All", "mdi:repeat", "one"], one: ["One", "mdi:repeat-once", "off"] }; // the word, the icon, and what a tap changes it to
+const REPEAT = { off: ["mdi:repeat-off", "all"], all: ["mdi:repeat", "one"], one: ["mdi:repeat-once", "off"] }; // the icon, and what a tap changes it to
 const LIVE = /:\/\/(radio|audio_source|plugin_source)\//; // in the address of something without an end: a station, or a source such as a record player
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
@@ -2524,10 +2529,10 @@ export const musicArt = (state) => {
   const a = state?.attributes || {};
   return [a.entity_picture_local, a.entity_picture].find((url) => typeof url === "string" && url.startsWith("/api/")) || "";
 };
-// What the page shows: "queue" with more than one song to go through, "radio" for a station on its own, or "single" for everything else.
+// What the page shows: "queue" with more than one song to go through (or just one left of them, see _loadQueue), "radio" for a station on its own, or "single" for everything else.
 export const musicMode = (state, queue) => {
   const a = state?.attributes || {};
-  if (a.active_queue && queue?.total > 1) return "queue";
+  if (a.active_queue && (queue?.total > 1 || queue?.kept)) return "queue";
   return /:\/\/radio\//.test(a.media_content_id) ? "radio" : "single"; // Home Assistant calls a station "music" too, so only its address tells
 };
 const webOrigin = (url) => {
@@ -2549,7 +2554,7 @@ export const volumeStep = (level, up) => {
   return Math.min(20, Math.max(0, up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1)) / 20;
 };
 
-const CAN = { pause: 1, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
+const CAN = { pause: 1, seek: 2, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
 
 // The players to choose from, as { entity, name }. An area or "all" is read from Home Assistant each time, with unavailable players last.
 export const musicPlayers = (music, hass) => {
@@ -2582,14 +2587,28 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.art { width: ${vh(m.art)}; height: ${vh(m.art)}; border-radius: ${BLOCK_RADIUS}; overflow: hidden; background: ${solidBg(pal, pal.track)}; display: flex; align-items: center; justify-content: center; --mdc-icon-size: ${vh(m.art * 0.4)}; pointer-events: none; }`,
     ".art img { width: 100%; height: 100%; object-fit: cover; }",
     `.info { min-width: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
-    `.name, .artist { ${line} }`,
+    `.name, .title, .artist { ${line} }`,
     ".who { display: flex; white-space: pre; }", // a long name is cut, the state never is
-    `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: ${m.lines}; }`,
-    `.controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(${vh(f.touch)}, 1fr) minmax(${vh(f.touch)}, 1.3fr) minmax(${vh(f.touch)}, 1fr) minmax(0, 2fr); gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.75))}; }`,
+    `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; }`,
+    ".title .artist { font-weight: 400; }", // beside a queue: on the title's line
+    ".heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }", // only for a screen reader
+    ".moves { text-overflow: clip; }", // see _scroll
+    ".moves .run { display: inline-block; }",
+    `.copy { padding-left: ${vh(3 * f.gap)}; }`,
+    `.controls { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.85))}; }`,
     `.controls button { height: ${vh(m.button)}; }`,
-    `.mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`, // shuffle and repeat: an icon and a word
-    ".mode > span { align-items: center; gap: 0.6vh; }",
-    `.bar .mode > span { gap: ${inner}; }`,
+    `.bar .mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    `.bar .mode > span { align-items: center; gap: ${inner}; }`,
+    // the progress bar: thin, in a row high enough to touch
+    `.seek { height: max(48px, 6vh); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: ${inner}; font-variant-numeric: tabular-nums; white-space: nowrap; }`,
+    ".seek .length { text-align: right; }",
+    ".track { position: relative; height: 100%; display: flex; align-items: center; outline: none; }",
+    ".track.able { cursor: pointer; touch-action: none; }",
+    `.track:focus-visible { outline: 3px solid ${pal.text}; border-radius: 1vh; }`,
+    `.line { flex: 1; height: 1.2vh; border-radius: ${PILL}; overflow: hidden; background: ${solidBg(pal, pal.track)}; }`,
+    `.played { height: 100%; width: 0; background: ${pal.mark || pal.accent}; }`,
+    `.knob { position: absolute; left: 0; width: 3.4vh; height: 3.4vh; margin-left: -1.7vh; border-radius: 50%; background: ${pal.mark || pal.accent}; pointer-events: none; }`,
+    ".track:not(.able) .knob { display: none; }", // it can't be dragged now
     `.volume { display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.read * 6.5)} minmax(0, 1fr); align-items: center; gap: ${inner}; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     "button span { display: flex; }",
     ".state { flex: none; }",
@@ -2688,7 +2707,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _reset() {
     clearTimeout(this._tick);
+    clearTimeout(this._beat);
     clearTimeout(this._hold);
+    this._stopScroll();
     this._shown = ""; // the player drawn last
     this._first = 0; // the first speaker shown
     this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
@@ -2703,6 +2724,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._failed = false;
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
     this._modes = new Map(); // "player shuffle", "player repeat" or the Autoplay switch: { value, until }, what was just chosen
+    this._drag = null; // { song, id, x, y, at }, a finger on the progress bar; at: the second it is dragged to, once it has moved
+    this._sought = null; // { song, at, was, until, from }, where the song was just dragged to; from: when the player answered
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
   }
@@ -2718,6 +2741,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   connectedCallback() {
     music.cards.add(this);
+    document.addEventListener("visibilitychange", this._seen);
+    document.fonts.addEventListener("loadingdone", this._refit); // another font is another width
     this._open = false;
     if (this._config?.panel) for (const type of ["location-changed", "hashchange", "popstate"]) window.addEventListener(type, this._follow);
     this._follow();
@@ -2725,6 +2750,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // The page always opens on the display's own player.
   disconnectedCallback() {
     music.cards.delete(this);
+    document.removeEventListener("visibilitychange", this._seen);
+    document.fonts.removeEventListener("loadingdone", this._refit);
     for (const type of ["location-changed", "hashchange", "popstate"]) window.removeEventListener(type, this._follow);
     if (!this._config?.panel) music.picked = "";
     this._reset();
@@ -2816,12 +2843,15 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
     const jump = this._queue.jump?.busy ? { kind: "starting", title: this._queue.jump.name, artist: this._queue.jump.by, art: this._queue.jump.art, jumping: true } : {}; // not every song it passes
-    this._part("now", this._now, {
-      kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
+    const seek = !this._small && current && !empty && !jump.jumping && this._length(); // a small screen has no room for it
+    if (this._drag && (!seek || !online || real !== "playing" || this._drag.song !== this._song)) this._drag = null;
+    if (!this._drag) this._part("now", this._now, { // not under the finger
+      kind, length: seek || 0, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...order, ...jump,
     }, (v) => this._drawNow(v));
+    this._writeSeek();
   }
 
   _part(key, box, view, draw) {
@@ -2842,7 +2872,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._bar.hidden = !panels.length && !auto;
     for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => this._goTo(MUSIC_PANELS[panel].hash));
     // Music Assistant doesn't take it while repeat is on
-    if (auto) this._iconButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on ? "mode" : "mode second", auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
+    if (auto) this._modeButton(this._bar, "mdi:infinity", `Autoplay ${auto.on ? "on" : "off"}`, auto.on, auto.ready, () => this._choose(this._autoplay, auto.on ? "off" : "on", "switch", auto.on ? "turn_off" : "turn_on", this._autoplay)).firstChild.append(`Autoplay ${auto.on ? "on" : "off"}`);
   }
 
   _drawNow(v) {
@@ -2853,23 +2883,157 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._el("span", "name", v.name, who);
     this._el("span", "state", ` · ${MUSIC_WORDS[v.kind]}`, who);
     if (v.kind !== "unavailable") {
-      this._el("div", "title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
-      if (v.artist && !(v.whole && this._small)) this._el("div", "artist", v.artist, info);
+      const title = this._line("title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
+      if (v.artist && v.mode === "queue" && !this._small) { // one line, which leaves the cover more room
+        this._el("span", "heard", ", ", title);
+        const by = this._el("span", "artist", "", title);
+        this._el("span", "", " | ", by).setAttribute("aria-hidden", true);
+        by.append(v.artist);
+      } else if (v.artist && !(v.whole && this._small)) this._line("artist", v.artist, info);
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
     const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && !v.jumping && v.mode !== "radio"; // a station has nothing to skip to
+    if (v.length) this._drawSeek(info, v.length, ready && v.kind === "playing" && can("seek"));
     const controls = this._el("div", "controls", "", info), ordered = on && v.queued;
-    this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", "Shuffle", v.shuffle ? "On" : "Off", v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
+    this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", `Shuffle ${v.shuffle ? "on" : "off"}`, v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
       const stops = !can("pause");
       this._iconButton(controls, stops ? "mdi:stop" : "mdi:pause", stops ? "Stop" : "Pause", "", ready, run(stops ? "media_stop" : "media_pause"));
     } else this._iconButton(controls, "mdi:play", "Play", "", ready && !v.empty && v.kind !== "starting" && can("play"), () => this._play());
     this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
-    const [word, icon] = REPEAT[v.repeat];
-    this._modeButton(controls, icon, "Repeat", word, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][2]));
+    this._modeButton(controls, REPEAT[v.repeat][0], `Repeat ${v.repeat}`, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][1]));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
+  }
+
+  // A line that scrolls when its text doesn't fit. Returns the element for the text.
+  _line(cls, text, parent) {
+    const line = this._el("div", cls, "", parent), words = this._el("span", "", text, this._el("span", "run", "", line));
+    this._fits ||= new ResizeObserver((all) => { for (const { target } of all) { if (target.isConnected) this._scroll(target); else this._fits?.unobserve(target); } });
+    this._fits.observe(line);
+    return words;
+  }
+
+  // Its start stands still, it moves left up to its end, stands still again, and moves on while its start comes in from the right.
+  _scroll(line) {
+    const run = line.firstChild, words = run.firstChild, room = line.clientWidth, key = line.classList[0], was = this._scrolls.get(key);
+    const width = words.getBoundingClientRect().width, text = words.textContent;
+    if (was?.line === line && was.width === width && was.room === room) return;
+    was?.move.cancel();
+    this._scrolls.delete(key);
+    words.nextSibling?.remove();
+    line.classList.remove("moves");
+    if (!room || width <= room + 1 || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return; // it then ends in "…"
+    line.classList.add("moves");
+    const copy = this._el("span", "copy", "", run);
+    copy.setAttribute("aria-hidden", true);
+    copy.append(words.cloneNode(true));
+    const all = copy.getBoundingClientRect().width, end = width - room, speed = (innerHeight * SCROLL_SPEED) / 100000; // pixels a millisecond
+    const there = SCROLL_HOLD_MS + end / speed, on = there + SCROLL_HOLD_MS, time = on + (all - end) / speed, at = (x) => `translateX(${-x}px)`;
+    const move = run.animate([{ transform: at(0) }, { transform: at(0), offset: SCROLL_HOLD_MS / time }, { transform: at(end), offset: there / time }, { transform: at(end), offset: on / time }, { transform: at(all) }], { duration: time, iterations: Infinity });
+    // drawn again with the same text: it goes on where it was
+    const start = was?.text === text && was.width === width && was.room === room ? was.start : document.timeline.currentTime;
+    move.startTime = start;
+    this._scrolls.set(key, { line, text, width, room, start, move });
+  }
+
+  _stopScroll() {
+    this._fits?.disconnect();
+    this._fits = null;
+    for (const x of this._scrolls?.values() || []) x.move.cancel();
+    this._scrolls = new Map(); // "title" or "artist": the text that moves, see _scroll
+  }
+
+  // Nothing moves while the screen is off. Seen again, a text begins at its start.
+  _seen = () => {
+    for (const x of this._scrolls.values()) { x.move.cancel(); x.line = null; x.text = null; }
+    this._refit();
+  };
+  _refit = () => { for (const run of this.shadowRoot.querySelectorAll(".run")) this._scroll(run.parentNode); };
+
+  get _song() { const a = this._state?.attributes || {}; return `${this._entity} ${a.active_queue} ${a.media_content_id} ${a.media_title}`; }
+
+  // The song's length in seconds, or 0 when there is nothing to show a place in: a station, or a source that doesn't say.
+  _length() {
+    const a = this._state?.attributes || {};
+    return !LIVE.test(a.media_content_id) && a.media_duration > 0 && Number.isFinite(a.media_position) ? Math.floor(a.media_duration) : 0;
+  }
+
+  // Where the song is, in seconds. Home Assistant says where it was at a certain time; while it plays, the rest is counted here.
+  _place() {
+    const a = this._state?.attributes || {}, now = Date.now(), s = this._sought;
+    if (this._drag?.at !== undefined) return this._drag.at;
+    const playing = musicKind(this._state) === "playing";
+    if (s && !s.from && s.was !== a.media_position_updated_at) { s.from = now; s.until = now + SOUGHT_MS; }
+    if (s && (now >= s.until || s.song !== this._song || (s.from && !playing))) this._sought = null;
+    if (this._sought) return Math.min(this._length(), s.at + (s.from ? (now - s.from) / 1000 : 0));
+    const since = playing ? (now - Date.parse(a.media_position_updated_at)) / 1000 || 0 : 0;
+    return Math.min(this._length(), Math.max(0, a.media_position + since));
+  }
+
+  // Only by dragging: seeking while paused would start the music, so that isn't offered.
+  _drawSeek(box, length, able) {
+    const row = this._el("div", "seek", "", box), total = timerText(length);
+    const at = this._el("div", "at", "", row), track = this._el("div", able ? "track able" : "track", "", row);
+    this._el("div", "played", "", this._el("div", "line", "", track));
+    this._el("div", "knob", "", track);
+    this._el("div", "length", total, row);
+    at.style.minWidth = `${total.length}ch`; // the bar doesn't move while the time changes
+    for (const [k, v] of Object.entries({ role: "slider", "aria-label": "Place in the song", "aria-valuemin": 0, "aria-valuemax": length, "aria-disabled": !able })) track.setAttribute(k, v);
+    if (!able) return;
+    track.tabIndex = 0;
+    const drop = () => { this._drag = null; this._update(); };
+    track.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation(); // holding it doesn't open the details
+      if (this._drag || ev.button) return;
+      this._held = false;
+      this._drag = { song: this._song, id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      try { track.setPointerCapture(ev.pointerId); } catch {} // gone already
+    });
+    track.addEventListener("pointermove", (ev) => {
+      const d = this._drag;
+      if (d?.id !== ev.pointerId) return;
+      const x = Math.abs(ev.clientX - d.x), y = Math.abs(ev.clientY - d.y);
+      if (d.at === undefined && y > DRAG_PX && y >= x) return drop(); // up or down
+      if (d.at === undefined && x <= DRAG_PX) return;
+      const r = track.getBoundingClientRect();
+      d.at = Math.round(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * (length - 1)); // not its very end: Music Assistant may be a second ahead
+      this._writeSeek();
+    });
+    track.addEventListener("pointerup", (ev) => {
+      if (this._drag?.id !== ev.pointerId) return;
+      const { at: to } = this._drag;
+      drop();
+      if (to !== undefined) this._seek(to);
+    });
+    track.addEventListener("pointercancel", (ev) => { if (this._drag?.id === ev.pointerId) drop(); });
+    for (const type of ["touchstart", "mousedown"]) track.addEventListener(type, (ev) => ev.stopPropagation(), { passive: true }); // not a swipe to another page
+    track.addEventListener("keydown", (ev) => {
+      const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[ev.key];
+      if (!by) return;
+      ev.preventDefault();
+      this._seek(Math.round(Math.min(length - 1, Math.max(0, this._place() + by))));
+    });
+  }
+
+  async _seek(at) {
+    const sought = (this._sought = { song: this._song, at, was: this._state?.attributes.media_position_updated_at, until: Date.now() + SEEK_MS });
+    this._writeSeek();
+    if (!(await this._call("media_player", "media_seek", this._entity, { seek_position: at })) && this._sought === sought) { this._sought = null; this._writeSeek(); }
+  }
+
+  // Writes the time and moves the bar, each second while the song plays. Nothing is drawn again or asked for that.
+  _writeSeek() {
+    clearTimeout(this._beat);
+    const row = this.isConnected && this._open && this._now?.querySelector(".seek");
+    if (!row) return;
+    const place = this._place(), length = this._length(), part = `${length ? Math.min(100, (100 * place) / length) : 0}%`, said = timerText(Math.floor(place)), track = row.querySelector(".track");
+    row.querySelector(".at").textContent = said;
+    row.querySelector(".played").style.width = row.querySelector(".knob").style.left = part;
+    track.setAttribute("aria-valuenow", Math.floor(place));
+    track.setAttribute("aria-valuetext", `${said} of ${timerText(length)}`);
+    if (musicKind(this._state) === "playing") this._beat = setTimeout(() => this._writeSeek(), 1000 - ((place * 1000) % 1000) + 10);
   }
 
   // Shuffle and repeat belong to Music Assistant's queue, so other sources don't have them, and something live has no use for them.
@@ -2878,9 +3042,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     return { shuffle: get("shuffle") === true, repeat: Object.hasOwn(REPEAT, repeat) ? repeat : "off", queued: !!a.active_queue && !LIVE.test(a.media_content_id) };
   }
 
-  _modeButton(parent, icon, label, word, on, enabled, run) {
-    this._iconButton(parent, icon, `${label} ${word.toLowerCase()}`, on ? "mode" : "mode second", enabled, run).firstChild.append(word);
-  }
+  // Each state has its own icon, so the colour isn't all that tells them apart.
+  _modeButton(parent, icon, label, on, enabled, run) { return this._iconButton(parent, icon, label, on ? "mode" : "mode second", enabled, run); }
 
   // Quick taps follow on from each other, as with the volume.
   _setMode(key, next) {
@@ -3081,7 +3244,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
       const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
-      q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs };
+      // Repeat takes the songs that Autoplay added out of the queue. If only the current one is left, its list stays until another song plays.
+      // Not when Autoplay itself was turned off. Its switch also says off while repeat is on, so both are looked at
+      const ended = this._stateOf(this._autoplay)?.state === "off" && this._state?.attributes.repeat === "off";
+      const last = q.data, id = x.current_item?.queue_item_id, kept = !ended && x.items === 1 && !!id && last?.id === id && (last.total > 1 || last.kept);
+      q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs, id, kept };
       if (limit && ahead && !songs.length) this._ahead = 0; // it became shorter
     } catch (e) {
       console.warn("Shared Display: the queue could not be read", e);
@@ -3094,7 +3261,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _songs(real, online) {
     const d = this._queue.data, size = this._form.music.items;
-    return d && d.total > 1 ? { ...d, size, online, real, jump: this._queue.jump && { id: this._queue.jump.id, words: this._queue.jump.words }, ready: online && !this._queue.jump?.busy && !this._empty(this._entity) && this._can(this._entity, "next"), more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
+    return d && (d.total > 1 || d.kept) ? { ...d, size, online, real, jump: this._queue.jump && { id: this._queue.jump.id, words: this._queue.jump.words }, ready: online && !this._queue.jump?.busy && !this._empty(this._entity) && this._can(this._entity, "next"), more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
   }
 
   _drawQueue(v) {

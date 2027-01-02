@@ -2634,8 +2634,6 @@ const musicCss = (pal, f, noNavbar, panel) => {
     `.name, .title, .artist { ${line} }`,
     ".who { display: flex; white-space: pre; }", // a long name is cut, the state never is
     `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; }`,
-    ".title .artist { font-weight: 400; }", // beside a queue: on the title's line
-    ".heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }", // only for a screen reader
     ".moves { text-overflow: clip; }", // see _scroll
     ".moves .run { display: inline-block; }",
     `.copy { padding-left: ${vh(3 * f.gap)}; }`,
@@ -2659,7 +2657,10 @@ const musicCss = (pal, f, noNavbar, panel) => {
     `.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: ${vh(f.gap)}; }`,
     ".main.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
     `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
-    ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
+    // the cover, with the title and artist beside it
+    `.lead { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / auto minmax(0, 1fr); align-items: center; gap: ${inner}; }`,
+    ".lead .art { width: auto; height: 100%; aspect-ratio: 1; }",
+    ".unavailable .lead { grid-template-columns: auto; justify-content: center; }", // there is no title then
     `.split .title { ${size(m.title * 0.7)} }`,
     ".split .controls { gap: 1.2vh; }", // all five beside each other
     `.split .controls button { height: ${vh(m.button * 0.85)}; }`, // leaves the cover more room
@@ -2956,20 +2957,17 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   }
 
   _drawNow(v) {
-    const box = this._now, art = this._el("div", "art", "", box), info = this._el("div", "info", "", box);
+    const box = this._now, lead = v.mode === "queue" && !this._small && this._el("div", "lead", "", box); // beside a queue
+    const art = this._el("div", "art", "", lead || box), info = this._el("div", "info", "", box);
     box.className = `now ${v.kind}`;
     this._cover(art, v.art, v.mode === "radio" ? "mdi:radio" : "mdi:music");
     const who = this._el("div", "who", "", info);
     this._el("span", "name", v.name, who);
     this._el("span", "state", ` · ${MUSIC_WORDS[v.kind]}`, who);
     if (v.kind !== "unavailable") {
-      const title = this._line("title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), info);
-      if (v.artist && v.mode === "queue" && !this._small) { // one line, which leaves the cover more room
-        this._el("span", "heard", ", ", title);
-        const by = this._el("span", "artist", "", title);
-        this._el("span", "", " | ", by).setAttribute("aria-hidden", true);
-        by.append(v.artist);
-      } else if (v.artist && !(v.whole && this._small)) this._line("artist", v.artist, info);
+      const words = lead ? this._el("div", "info", "", lead) : info;
+      this._line("title", v.empty ? "No speakers. Add one to play" : v.title || (v.kind === "starting" ? "Starting…" : v.failed ? "It didn't start. Try again" : v.kind === "playing" ? "Playing" : "Nothing playing"), words);
+      if (v.artist && !(v.whole && this._small)) this._line("artist", v.artist, words);
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);

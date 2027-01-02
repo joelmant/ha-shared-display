@@ -150,8 +150,9 @@ const DEFAULT_CONFIG = {
     // entity: the Music Assistant player (or group player) the page controls. players_from: which others it offers: list (players: { entity,
     // name }), area (the Music Assistant players in that area) or all.
     // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
-    // picture_hosts: the addresses the covers of favourites and queued songs may be loaded from. Any other cover is an icon.
-    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, picture_hosts: [] },
+    // music_address: Music Assistant's own address, which the covers of favourites and queued songs are loaded from; picture_hosts: other
+    // addresses they may be loaded from. Any other cover is an icon.
+    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, music_address: "", picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -336,6 +337,7 @@ export function normaliseConfig(raw) {
   cleanMusic(music, "list");
   music.favorites = texts(music.favorites).filter((x) => Object.hasOwn(FAVORITES, x));
   music.picture_hosts = texts(music.picture_hosts);
+  music.music_address = typeof music.music_address === "string" ? music.music_address.trim() : "";
   for (const d of cfg.displays) if (d.music !== undefined) cleanMusic((d.music = isObj(d.music) ? d.music : {}), "");
   return cfg;
 }
@@ -2480,8 +2482,8 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" }, modify: { hash: "#music-modify", name: "Modify speakers", icon: "mdi:speaker-multiple" } };
 
 function musicView(cfg, base) {
-  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
-  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
+  const { entity, players_from, area, players, favorites, replace_queue, picture_hosts, music_address } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
+  const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, ...(music_address ? { music_address } : {}), device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
   // a tablet has room for the queue on the page itself
   const panels = [favorites.length && "favorites", isSmall(cfg.device) && "queue", ...(players_from !== "list" || players.length ? ["speakers", "modify"] : [])].filter(Boolean);
@@ -2494,6 +2496,9 @@ function musicView(cfg, base) {
 
 // The player chosen under Speakers. The page and its pop-ups are separate cards, so they share it here; "" is the display's own player.
 const music = { picked: "", cards: new Set() };
+// What was found out about covers, for as long as the page is loaded: the providers seen in Music Assistant's addresses, where a picture was
+// loaded from, those that couldn't be (with the number of providers known then), and how many were.
+const covers = { providers: new Set(), found: new Map(), failed: new Map(), loaded: 0, warned: false };
 
 const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: a speaker that was off needs about 6 seconds
 const SAID_MS = 10000; // how long "Couldn't add" stays
@@ -2541,13 +2546,42 @@ const webOrigin = (url) => {
     return /^https?:$/.test(u.protocol) ? u.origin : "";
   } catch { return ""; }
 };
-// A favourite's cover. These don't come through Home Assistant, so only the addresses chosen in the wizard are contacted.
+// A cover that isn't loaded from Music Assistant. It doesn't come through Home Assistant, so only the addresses chosen in the wizard are contacted.
 export const favoriteArt = (url, hosts) => {
   if (typeof url !== "string") return "";
   if (url.startsWith("/api/")) return url;
   const origin = webOrigin(url);
   return origin && (hosts || []).some((h) => webOrigin(h) === origin) ? url : "";
 };
+// The provider in Music Assistant's address of a song, an album and so on. "library" says nothing about where its picture comes from.
+const providerOf = (uri) => {
+  const p = /^([\w.-]+):\/\//.exec(uri)?.[1] || "";
+  return /^(library|https?)$/.test(p) ? "" : p;
+};
+// What is needed to find the cover of something from Music Assistant. Without Music Assistant's address that is just the address of the picture.
+const coverOf = (x, config) => {
+  const url = x?.image || x?.album?.image, near = [x, x?.album, ...(Array.isArray(x?.artists) ? x.artists : [])].map((y) => providerOf(y?.uri)).filter(Boolean);
+  for (const p of near) covers.providers.add(p);
+  if (!webOrigin(config.music_address) || typeof url !== "string" || !webOrigin(url)) return favoriteArt(url, config.picture_hosts);
+  return { url, from: [...new Set(near)] };
+};
+// Where Music Assistant may offer a picture. It names a picture by a hash of its provider and its own address. Home Assistant doesn't pass that
+// name on, so it is worked out here, for each provider it can be: first as it is, then without the part after "--". This isn't documented by
+// Music Assistant, so an update can end it: see U-7 in docs/design-standard.md. A browser only makes the hash on a page opened over https.
+export const coverAddresses = async (url, providers, address) => {
+  const at = (id) => `${webOrigin(address)}/imageproxy/${id}?size=256&fmt=jpg`, own = /^https?:\/\/[^?#]+\/imageproxy\/([0-9a-f]{64})\/?(?:[?#]|$)/.exec(url);
+  if (own) return [at(own[1])];
+  if (!globalThis.crypto?.subtle) return [];
+  const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((n) => n.toString(16).padStart(2, "0")).join("");
+  return Promise.all([...new Set([...providers, ...providers.map((p) => p.split("--")[0])])].map(async (p) => at(await hash(`${p}/${url}`))));
+};
+const loads = (src) => new Promise((done) => {
+  const img = new Image();
+  img.referrerPolicy = "no-referrer";
+  img.onload = () => done(true);
+  img.onerror = () => done(false);
+  img.src = src;
+});
 // One step (5%) up or down, to the next multiple of 5%.
 export const volumeStep = (level, up) => {
   const n = level * 20;
@@ -2728,6 +2762,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._sought = null; // { song, at, was, until, from }, where the song was just dragged to; from: when the player answered
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
+    this._learned = null; // see _learn
   }
 
   set hass(hass) {
@@ -2763,6 +2798,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (open === this._open) return;
     this._open = open;
     if (panel) this._reset();
+    if (open) covers.failed.clear();
     this._update();
   };
 
@@ -3061,12 +3097,64 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   // A cover, or the icon when there is none or it can't be loaded.
   _cover(box, art, icon) {
     const noArt = () => { box.textContent = ""; this._icon(box, icon); };
-    if (!art) return noArt();
-    const img = this._el("img", "", "", box);
-    img.alt = "";
-    img.referrerPolicy = "no-referrer";
-    img.addEventListener("error", noArt);
-    img.src = art;
+    const show = (src) => {
+      box.textContent = "";
+      const img = this._el("img", "", "", box);
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("error", noArt);
+      img.src = src;
+    };
+    const found = art?.url ? covers.found.get(art.url) : art;
+    if (found) return show(found);
+    noArt();
+    if (art?.url) this._findCover(art).then((src) => { if (src && box.isConnected) show(src); });
+  }
+
+  // Looks for a cover at Music Assistant, and then at its own address if that is allowed. What was found or not is remembered, because the
+  // queue is drawn again and again.
+  async _findCover({ url, from }) {
+    const { music_address: address, picture_hosts: hosts } = this._config, tried = new Set();
+    const look = async () => {
+      for (const id of this._watched()) { const p = providerOf(this._stateOf(id)?.attributes.media_content_id); if (p) covers.providers.add(p); }
+      for (const src of await coverAddresses(url, [...new Set([...from, ...covers.providers])], address)) {
+        if (tried.has(src)) continue;
+        tried.add(src);
+        if (await loads(src)) { covers.loaded++; return src; }
+      }
+      return "";
+    };
+    if (covers.failed.get(url) === covers.providers.size) return "";
+    let src = await look();
+    if (!src && (await this._learn())) src = await look();
+    if (!src) {
+      const allowed = favoriteArt(url, hosts);
+      if (allowed && (await loads(allowed))) src = allowed;
+      covers.failed.set(url, covers.providers.size);
+      if (!covers.loaded && !covers.warned && covers.failed.size > 2) {
+        covers.warned = true;
+        console.warn("Shared Display: no cover could be loaded through Music Assistant. Check its address in the setup, and whether it was updated");
+      }
+    }
+    if (src) covers.found.set(url, src);
+    return src;
+  }
+
+  // A favourite's address often only says "library". If no provider seen so far has its cover, one small search shows which there are. Only while
+  // Favourites is open, and once each time. True when it found another.
+  _learn() {
+    if (!this._open || this._config.panel !== "favorites") return false;
+    return (this._learned ||= (async () => {
+      const before = covers.providers.size, name = [...this._library.values()].flatMap((x) => x.items || [])[0]?.name;
+      if (!name || !globalThis.crypto?.subtle) return false;
+      try {
+        const { response } = await this._hass.callService("music_assistant", "search", { config_entry_id: this._entry, name, media_type: ["track"], limit: 5 }, undefined, false, true);
+        for (const x of response.tracks || []) coverOf(x, this._config);
+      } catch (e) {
+        console.warn("Shared Display: the providers could not be read", e);
+      }
+      return covers.providers.size > before;
+    })());
   }
 
   // A favourite or a song in the queue: its cover, its name and a line under it.
@@ -3243,7 +3331,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     try {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
-      const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
+      const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: coverOf(m, this._config) }));
       // Repeat takes the songs that Autoplay added out of the queue. If only the current one is left, its list stays until another song plays.
       // Not when Autoplay itself was turned off. Its switch also says off while repeat is on, so both are looked at
       const ended = this._stateOf(this._autoplay)?.state === "off" && this._state?.attributes.repeat === "off";
@@ -3340,7 +3428,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     try {
       this._entry ||= (await hass.callWS({ type: "config/entity_registry/get", entity_id: this._config.entity })).config_entry_id;
       const { response } = await hass.callService("music_assistant", "get_library", { config_entry_id: this._entry, media_type: kind, favorite: true, limit: size + 1, offset: from }, undefined, false, true);
-      const items = response.items.map((x) => ({ uri: String(x.uri || ""), name: String(x.name || ""), by: (Array.isArray(x.artists) ? x.artists : []).map((a) => a?.name).filter(Boolean).join(", "), art: favoriteArt(x.image, this._config.picture_hosts) })).filter((x) => x.uri);
+      const items = response.items.map((x) => ({ uri: String(x.uri || ""), name: String(x.name || ""), by: (Array.isArray(x.artists) ? x.artists : []).map((a) => a?.name).filter(Boolean).join(", "), art: coverOf(x, this._config) })).filter((x) => x.uri);
       page = { items: items.slice(0, size), more: response.items.length > size };
     } catch (e) {
       console.warn("Shared Display: the favourites could not be read", e);
@@ -3859,6 +3947,7 @@ class SharedDisplayEditor extends HTMLElement {
       if (new Set(ids).size < ids.length) return "Each timer helper can only be listed once.";
     }
     if (id === "music" && !isPlayer(c.pages.music.entity)) return "Choose a player.";
+    if (id === "music" && c.pages.music.music_address && !webOrigin(c.pages.music.music_address)) return "Write Music Assistant's address in full, such as https://music.example.";
     if (id === "music" && c.pages.music.picture_hosts.some((x) => !webOrigin(x))) return "Write each picture address in full, such as https://covers.example/.";
     for (const m of id === "music" ? [c.pages.music] : id === "displays" && c.pages.music.enabled ? c.displays.map((d) => d.music || {}) : []) {
       if (m.players_from === "area" && !m.area) return "Choose the area with the players.";
@@ -4577,13 +4666,15 @@ class SharedDisplayEditor extends HTMLElement {
       [
         { name: "favorites", label: "Favourites to show", selector: { select: { multiple: true, mode: "list", options: Object.entries(FAVORITES).map(([value, [label]]) => ({ value, label })) } } },
         { name: "replace_queue", label: "Favourites replace the queue", selector: { boolean: {} } },
+        { name: "music_address", label: "Music Assistant address (optional)", selector: { text: {} } },
         { name: "picture_hosts", label: "Picture addresses (optional)", selector: { text: { multiple: true } } },
       ],
       m,
-      (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
+      (v) => this._change(() => Object.assign(m, { favorites: v.favorites || [], replace_queue: v.replace_queue !== false, music_address: String(v.music_address || "").trim(), picture_hosts: (v.picture_hosts || []).map((x) => String(x || "").trim()).filter(Boolean) }))
     );
     this._el("p", "note", "With \"Favourites replace the queue\" off, a favourite is added to the end of the queue instead, so songs already waiting stay. With no favourites chosen, they are not shown.", body);
-    this._el("p", "note", "The covers of favourites and of songs in the queue don't come through Home Assistant. This display loads them straight from Music Assistant or from a music service, which then sees the display's internet address. Only the addresses listed here are used, such as https://covers.example/. Without one, they show an icon.", body);
+    this._el("p", "note", "The covers of favourites and of songs in the queue don't come through Home Assistant. With Music Assistant's address filled in, such as https://music.example, this display loads them from there. It must be an address this display can open, and Home Assistant itself must be opened over https.", body);
+    this._el("p", "note", "Picture addresses are for covers Music Assistant can't give, such as https://covers.example/. The display then loads them straight from that service, which sees the display's internet address. Nothing else is contacted. A cover from anywhere else is an icon.", body);
   }
 
   // The player and the others to offer, for the dashboard or for one display (where a blank one means the dashboard's).

@@ -2510,6 +2510,7 @@ const ENQUEUE = {
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
 const SEEK_MS = 5000; // how long the place a song was dragged to is shown before the player's own counts again
+const SOUGHT_MS = 2000; // how long that place is counted on from once the player has answered: Music Assistant reports a wrong one for a moment right after it
 const DRAG_PX = 10; // how far a finger must move sideways before it drags the progress bar; a tap does nothing, as it can be meant for the buttons below
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
@@ -2716,7 +2717,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
     this._modes = new Map(); // "player shuffle", "player repeat" or the Autoplay switch: { value, until }, what was just chosen
     this._drag = null; // { song, id, x, y, at }, a finger on the progress bar; at: the second it is dragged to, once it has moved
-    this._sought = null; // { song, at, was, until }, where the song was just dragged to
+    this._sought = null; // { song, at, was, until, from }, where the song was just dragged to; from: when the player answered
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
   }
@@ -2901,9 +2902,11 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   _place() {
     const a = this._state?.attributes || {}, now = Date.now(), s = this._sought;
     if (this._drag?.at !== undefined) return this._drag.at;
-    if (s && (now >= s.until || s.song !== this._song || s.was !== a.media_position_updated_at)) this._sought = null;
-    if (this._sought) return s.at;
-    const since = musicKind(this._state) === "playing" ? (now - Date.parse(a.media_position_updated_at)) / 1000 || 0 : 0;
+    const playing = musicKind(this._state) === "playing";
+    if (s && !s.from && s.was !== a.media_position_updated_at) { s.from = now; s.until = now + SOUGHT_MS; }
+    if (s && (now >= s.until || s.song !== this._song || (s.from && !playing))) this._sought = null;
+    if (this._sought) return Math.min(this._length(), s.at + (s.from ? (now - s.from) / 1000 : 0));
+    const since = playing ? (now - Date.parse(a.media_position_updated_at)) / 1000 || 0 : 0;
     return Math.min(this._length(), Math.max(0, a.media_position + since));
   }
 

@@ -2497,7 +2497,7 @@ const music = { picked: "", cards: new Set() };
 
 const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: a speaker that was off needs about 6 seconds
 const SAID_MS = 10000; // how long "Couldn't add" stays
-const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
+const VOLUME_MS = 2500; // how long the volume, shuffle or repeat just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
 const PLAY_MS = 30000; // how long the music may take to start after a jump
 // What can be done with a favourite: the words in its menu, the icon, and what a tap is said to do.
@@ -2511,6 +2511,8 @@ const QUEUE_MS = 30000; // how often the queue is read again, for songs added el
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
+const REPEAT = { off: ["Off", "mdi:repeat-off", "all"], all: ["All", "mdi:repeat", "one"], one: ["One", "mdi:repeat-once", "off"] }; // the word, the icon, and what a tap changes it to
+const LIVE = /:\/\/(radio|audio_source|plugin_source)\//; // in the address of something without an end: a station, or a source such as a record player
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
 // What a player is doing: a key of MUSIC_WORDS.
@@ -2546,7 +2548,7 @@ export const volumeStep = (level, up) => {
   return Math.min(20, Math.max(0, up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1)) / 20;
 };
 
-const CAN = { pause: 1, volume: 4, previous: 16, next: 32, play: 16384, group: 524288 }; // what a player says it can do
+const CAN = { pause: 1, volume: 4, previous: 16, next: 32, play: 16384, shuffle: 32768, repeat: 262144, group: 524288 }; // what a player says it can do
 
 // The players to choose from, as { entity, name }. An area or "all" is read from Home Assistant each time, with unavailable players last.
 export const musicPlayers = (music, hass) => {
@@ -2576,8 +2578,10 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.name, .artist { ${line} }`,
     ".who { display: flex; white-space: pre; }", // a long name is cut, the state never is
     `.title { ${size(m.title)} font-weight: 600; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: ${m.lines}; }`,
-    `.controls { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: ${inner}; --mdc-icon-size: ${vh(m.button * 0.6)}; }`,
+    `.controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(${vh(f.touch)}, 1fr) minmax(${vh(f.touch)}, 1.3fr) minmax(${vh(f.touch)}, 1fr) minmax(0, 2fr); gap: ${inner}; --mdc-icon-size: ${vh(Math.min(m.button * 0.6, f.touch * 0.75))}; }`,
     `.controls button { height: ${vh(m.button)}; }`,
+    `.mode { --mdc-icon-size: ${vh(f.mediaIcon)}; }`, // shuffle and repeat: an icon and a word
+    ".mode > span { align-items: center; gap: 0.6vh; }",
     `.volume { display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.read * 6.5)} minmax(0, 1fr); align-items: center; gap: ${inner}; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
     "button span { display: flex; }",
     ".state { flex: none; }",
@@ -2588,6 +2592,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
     ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
     `.split .title { ${size(m.title * 0.7)} }`,
+    ".split .controls { gap: 1.2vh; }", // all five beside each other
     `.split .controls button { height: ${vh(m.button * 0.85)}; }`, // leaves the cover more room
     `.small .now { padding: ${inner}; }`,
     ".bar[hidden], .side[hidden] { display: none; }",
@@ -2689,6 +2694,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._until = 0;
     this._failed = false;
     this._volumes = new Map(); // entity: { level, until }, the volume just chosen
+    this._modes = new Map(); // "entity shuffle" or "entity repeat": { value, until }, what was just chosen
     this._changes = new Map(); // entity: { add, until, failed }, a speaker being added or removed
     this._drawn = {};
   }
@@ -2764,7 +2770,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const real = musicKind(this._state);
     if (real === "playing" || real === "unavailable") { this._until = 0; this._failed = false; }
     else if (this._until && now >= this._until) { this._until = 0; this._failed = true; }
-    for (const [id, v] of this._volumes) if (now >= v.until) this._volumes.delete(id);
+    for (const chosen of [this._volumes, this._modes]) for (const [id, v] of chosen) if (now >= v.until) chosen.delete(id);
     for (const [id, c] of this._changes) {
       if (this._members().includes(id) === c.add || (c.failed && now >= c.until)) this._changes.delete(id);
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
@@ -2780,7 +2786,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     if (!panel) this._updatePage(players, online, real);
     this._writeVolumes();
-    const next = [again, this._until, this._back, this._tapped?.until, this._queue.jump?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    const next = [again, this._until, this._back, this._tapped?.until, this._queue.jump?.until, ...[...this._volumes.values(), ...this._modes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
@@ -2798,7 +2804,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
-      can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...jump,
+      can: a.supported_features || 0, volume: typeof a.volume_level === "number", ...this._order(), ...jump,
     }, (v) => this._drawNow(v));
   }
 
@@ -2835,14 +2841,35 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
     const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && !v.jumping && v.mode !== "radio"; // a station has nothing to skip to
-    const controls = this._el("div", "controls", "", info);
+    const controls = this._el("div", "controls", "", info), ordered = on && v.queued;
+    this._modeButton(controls, v.shuffle ? "mdi:shuffle" : "mdi:shuffle-disabled", "Shuffle", v.shuffle ? "On" : "Off", v.shuffle, ordered && can("shuffle"), () => this._setMode("shuffle", (x) => !x.shuffle));
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
       const stops = !can("pause");
       this._iconButton(controls, stops ? "mdi:stop" : "mdi:pause", stops ? "Stop" : "Pause", "", ready, run(stops ? "media_stop" : "media_pause"));
     } else this._iconButton(controls, "mdi:play", "Play", "", ready && !v.empty && v.kind !== "starting" && can("play"), () => this._play());
     this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
+    const [word, icon] = REPEAT[v.repeat];
+    this._modeButton(controls, icon, "Repeat", word, v.repeat !== "off", ordered && can("repeat"), () => this._setMode("repeat", (x) => REPEAT[x.repeat][2]));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
+  }
+
+  // Shuffle and repeat belong to Music Assistant's queue, so other sources don't have them, and something live has no use for them.
+  _order() {
+    const a = this._state?.attributes || {}, get = (key) => this._modes.get(`${this._entity} ${key}`)?.value ?? a[key], repeat = get("repeat");
+    return { shuffle: get("shuffle") === true, repeat: Object.hasOwn(REPEAT, repeat) ? repeat : "off", queued: !!a.active_queue && !LIVE.test(a.media_content_id) };
+  }
+
+  _modeButton(parent, icon, label, word, on, enabled, run) {
+    this._iconButton(parent, icon, `${label} ${word.toLowerCase()}`, on ? "mode" : "mode second", enabled, run).firstChild.append(word);
+  }
+
+  // Quick taps follow on from each other, as with the volume.
+  async _setMode(key, next) {
+    const entity = this._entity, id = `${entity} ${key}`, chosen = { value: next(this._order()), until: Date.now() + VOLUME_MS };
+    this._modes.set(id, chosen);
+    this._update();
+    if (!(await this._call("media_player", `${key}_set`, entity, { [key]: chosen.value })) && this._modes.get(id) === chosen) { this._modes.delete(id); this._update(); }
   }
 
   // A cover, or the icon when there is none or it can't be loaded.
@@ -3006,10 +3033,12 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   /* -- The queue: to look at and jump ahead in; Home Assistant can't move or remove a song in it -- */
 
   // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
-  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. Gives the time of the next read.
+  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. A change of
+  // shuffle or repeat changes the order, or what is in it. Gives the time of the next read.
   _readQueue(real, online) {
-    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`;
+    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`, order = `${a.shuffle} ${a.repeat}`;
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
+    if (this._queue.order !== order) Object.assign(this._queue, { order, due: true });
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
     if (!a.active_queue) { Object.assign(q, { data: null, due: true }); return 0; } // unavailable, nothing, or something that doesn't come from Music Assistant's queue
     if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && q.song !== song) || ((live || !q.data) && now >= q.next))) {

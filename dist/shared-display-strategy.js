@@ -2478,6 +2478,14 @@ const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: 
 const SAID_MS = 10000; // how long "Couldn't add" stays
 const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
+const PLAY_MS = 30000; // how long Music Assistant may take to queue something: a playlist of 600 songs needs about 11 seconds
+// What can be done with a favourite: the words in its menu, the icon, and what a tap is said to do.
+const ENQUEUE = {
+  play: ["Play now", "mdi:play"],
+  next: ["Play next", "mdi:playlist-play"],
+  add: ["Add to the queue", "mdi:playlist-plus", "Tap: add to queue"],
+  replace: ["Replace the queue", "mdi:playlist-remove", "Tap: replace the queue"],
+};
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const NOT_DONE = { wide: ["Couldn't add", "Couldn't remove"], small: ["Failed", "Failed"] }; // on a small screen, beside the button that says which
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
@@ -2594,6 +2602,17 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.entry { box-sizing: border-box; min-width: 0; display: flex; align-items: center; border-radius: ${BLOCK_RADIUS}; overflow: hidden; font-weight: 600; }`, // a song in the queue isn't a button
     ".entry span:not(.name, .sub) { display: flex; }",
     `.entry.current { box-shadow: inset 1vh 0 ${pal.accent}; }`,
+    // its menu, and what a tap does
+    `.choice { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) ${vh(f.touch * 1.3)}; gap: ${inner}; }`,
+    `.choice .more { height: 100%; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    ".hint { text-align: center; white-space: nowrap; }",
+    ".small .list { gap: 1.5vh; line-height: 1.1; }", // a small screen has just enough room for the hint under two favourites
+    ".small .list .rows { gap: 1.5vh; }",
+    `.about { ${line} font-weight: 600; text-align: center; }`,
+    `.options { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: ${inner}; --mdc-icon-size: ${vh(f.icon)}; }`,
+    ".options button { height: 100%; white-space: normal; }",
+    ".options button:only-child { grid-column: 1 / -1; }",
+    `.options span { flex-direction: column; align-items: center; gap: ${inner}; }`,
     // one that can't be tapped is dimmed, but not the words that say why
     ":is(.item, .pick):disabled span { opacity: 1; }",
     ":is(.item, .pick):disabled :is(.name, .cover, ha-icon) { opacity: 0.6; }",
@@ -2638,6 +2657,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._library = new Map(); // "kind from": { items, more } or { failed }, read again each time the page opens
     this._queue = { entity: "", data: null }; // see _readQueue
     this._ahead = 0; // how many songs after the current one the part of the queue shown starts
+    this._menu = null; // the favourite whose menu is open
     this._tapped = null; // { uri, words, busy, until }, what happened to the favourite just tapped
     this._until = 0;
     this._failed = false;
@@ -2978,7 +2998,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   _favorites(ready) {
     const kinds = this._config.favorites, kind = kinds[this._kind % kinds.length], from = this._from, page = this._library.get(`${kind} ${from}`);
     if (!page && this._hass.connected !== false) this._load(kind, from);
-    return { kind, kinds: kinds.length, from, ready: ready && !this._tapped?.busy, alone: this._wholeGroup(), tapped: this._tapped && { uri: this._tapped.uri, words: this._tapped.words }, page: page || null };
+    return { kind, kinds: kinds.length, from, ready: ready && !this._tapped?.busy, alone: this._wholeGroup(), menu: this._menu, tap: this._tap(kind), tapped: this._tapped && { uri: this._tapped.uri, words: this._tapped.words }, page: page || null };
   }
 
   // Asks for one more than fits, to know whether there is a next page: Music Assistant doesn't give a total.
@@ -3003,7 +3023,24 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._update();
   }
 
+  // What a tap does. A station plays on its own: nothing in a queue would ever follow it.
+  _tap(kind) { return kind === "radio" || this._config.replace_queue !== false ? "replace" : "add"; }
+
+  _drawMenu(x, kind, ready) {
+    const close = () => { this._menu = null; this._update(); };
+    this._el("div", "about", x.name, this._side);
+    const options = this._el("div", "options", "", this._side);
+    for (const option of kind === "radio" ? ["play"] : Object.keys(ENQUEUE)) {
+      const [label, icon] = ENQUEUE[option], b = this._button(options, "", option === "play" ? "" : "second", ready, () => { this._menu = null; this._enqueue(x.uri, kind, option); });
+      if (!this._small) this._icon(b.firstChild, icon);
+      this._el("div", "", label, b.firstChild);
+    }
+    this._button(this._side, "Back", "second", true, close);
+  }
+
   _drawFavorites(v) {
+    this._side.classList.toggle("list", !v.menu);
+    if (v.menu) return this._drawMenu(v.menu, v.kind, v.ready);
     const [label, icon] = FAVORITES[v.kind], size = this._form.music.items, page = v.page, go = (run) => () => { run(); this._update(); };
     const top = this._el("div", "pager kinds", "", this._side);
     this._iconButton(top, "mdi:chevron-left", "Back", "second", v.from > 0, go(() => (this._from -= size)));
@@ -3022,21 +3059,24 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const rows = this._el("div", "rows", "", this._side);
     rows.style.gridTemplateRows = `repeat(${size}, minmax(0, 1fr))`;
     for (const x of page.items) {
-      const item = this._button(rows, "", "item", v.ready, () => this._playFavorite(x.uri, v.kind));
+      const box = this._el("div", "choice", "", rows), item = this._button(box, "", "item", v.ready, () => this._enqueue(x.uri, v.kind, v.tap));
       this._lines(item.firstChild, x, icon, v.tapped?.uri === x.uri ? v.tapped.words : v.alone ? "Plays here alone" : x.by);
+      this._iconButton(box, "mdi:dots-horizontal", `More for ${x.name}`, "second more", v.ready, go(() => (this._menu = x)));
     }
+    this._el("div", "hint", v.kind === "radio" ? "Tap: play" : ENQUEUE[v.tap][2], this._side);
   }
 
-  // Starting takes Music Assistant up to about 8 seconds; until then more taps do nothing.
-  async _playFavorite(uri, kind) {
+  // Until Music Assistant has answered, more taps do nothing.
+  async _enqueue(uri, kind, option) {
     if (this._held || this._tapped?.busy) return;
-    const entity = this._entity, replace = this._config.replace_queue !== false, library = this._library;
-    const tapped = (this._tapped = { uri, busy: true, words: replace ? "Starting…" : "Adding…", until: Date.now() + MUSIC_WAIT_MS });
+    const entity = this._entity, starts = option === "play" || option === "replace", library = this._library;
+    const tapped = (this._tapped = { uri, busy: true, words: starts ? "Starting…" : "Adding…", until: Date.now() + PLAY_MS });
     this._update();
-    const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: replace ? "replace" : "add" });
+    const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: option });
     if (done) for (const card of music.cards) { card._queue.due = true; card._update(); }
     if (this._library !== library || this._tapped !== tapped) return;
-    const words = !done ? (replace ? "Couldn't play" : "Couldn't add") : replace ? "" : musicKind(this._stateOf(entity)) === "playing" ? "Added to the queue" : "Added. Press Play";
+    const added = musicKind(this._stateOf(entity)) !== "playing" ? "Added. Press Play" : option === "next" ? "Plays next" : "Added to the queue";
+    const words = !done ? (starts ? "Couldn't play" : "Couldn't add") : starts ? "" : added;
     this._tapped = words ? { uri, words, until: Date.now() + SAID_MS } : null;
     this._update();
   }

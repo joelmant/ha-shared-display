@@ -2508,6 +2508,7 @@ const ENQUEUE = {
   replace: ["Replace the queue", "mdi:playlist-remove", "Tap: replace the queue"],
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
+const SETTLE_MS = [3000, 15000]; // and how long after a change: a new song can be reported before the queue has moved on, and Autoplay takes about 12 seconds to add its songs
 const LAND_MS = 1000; // how long after a jump Music Assistant starts the song
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = ["Couldn't add", "Couldn't remove"];
@@ -3054,34 +3055,32 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   /* -- The queue: to look at and jump ahead in; Home Assistant can't move or remove a song in it -- */
 
-  // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
-  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays, or it is tried again if that failed. A change of
-  // shuffle, repeat or Autoplay changes the order, or what is in it. Gives the time of the next read.
+  // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here; then when the song changes,
+  // and when shuffle, repeat or Autoplay does, as that changes the order or what is in it. After a change it is read again once things have settled
+  // (SETTLE_MS). While music plays or is paused also every 30 seconds; otherwise what was read last stays, or it is tried again if that failed.
+  // Gives the time of the next read.
   _readQueue(real, online) {
-    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`, order = `${a.shuffle} ${a.repeat} ${this._stateOf(this._autoplay)?.state}`;
+    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), is = `${a.active_queue} ${a.media_content_id} ${a.media_title} ${a.shuffle} ${a.repeat} ${this._stateOf(this._autoplay)?.state}`;
     if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
-    if (this._queue.order !== order) Object.assign(this._queue, { order, due: true });
     const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
     if (!a.active_queue) { Object.assign(q, { data: null, due: true }); return 0; } // unavailable, nothing, or something that doesn't come from Music Assistant's queue
-    if (online && !q.busy && !q.jump?.busy && (q.due || turned || (live && q.song !== song) || ((live || !q.data) && now >= q.next))) {
-      // just after a change of song the queue can still be on the one before, so it is read once more
-      q.check = q.song !== song && live;
-      Object.assign(q, { busy: true, due: false, song });
+    if (q.is !== is) Object.assign(q, { is, due: true, settle: q.is || live ? SETTLE_MS.map((ms) => now + ms) : [] }); // not when the page opens on a player that doesn't play
+    if (now >= q.settle[0]) Object.assign(q, { due: true, settle: q.settle.filter((at) => at > now) });
+    if (online && !q.busy && !q.jump?.busy && (q.due || turned || ((live || !q.data) && now >= q.next))) {
+      Object.assign(q, { busy: true, due: false });
       this._loadQueue(q, entity);
     }
-    return (live || !q.data) && !q.busy && !q.jump?.busy && online ? q.next : 0;
+    if (q.busy || q.jump?.busy || !online) return 0;
+    return live || !q.data ? Math.min(q.next, ...q.settle) : q.settle[0] || 0;
   }
 
   async _loadQueue(q, entity) {
     const limit = this._side ? this._form.music.items : 0, ahead = this._ahead, hass = this._hass; // a small screen's page only needs to know how long it is
     const read = async (offset) => (await hass.callService("music_assistant", "get_queue", { limit, offset }, { entity_id: entity }, false, true)).response[entity];
-    let soon = false;
     try {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
       const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
-      const title = this._stateOf(entity)?.attributes.media_title;
-      soon = q.check && !!title && !String(x.current_item?.name || title).includes(title);
       q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs };
       if (limit && ahead && !songs.length) this._ahead = 0; // it became shorter
     } catch (e) {
@@ -3089,7 +3088,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (this._queue === q) this._ahead = q.data?.ahead || 0;
     }
     if (this._queue !== q) return; // the page was closed or another player chosen meanwhile
-    Object.assign(q, { busy: false, check: false, next: Date.now() + (soon ? 3000 : QUEUE_MS) });
+    Object.assign(q, { busy: false, next: Date.now() + QUEUE_MS });
     this._update();
   }
 

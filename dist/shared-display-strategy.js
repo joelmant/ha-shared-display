@@ -2456,14 +2456,14 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
 // The pop-ups opened from the buttons at the top of the page. Each has its own address, so it can also be opened by one.
-const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" } };
+const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" }, modify: { hash: "#music-modify", name: "Modify speakers", icon: "mdi:speaker-multiple" } };
 
 function musicView(cfg, base) {
   const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
   const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
   // a tablet has room for the queue on the page itself
-  const panels = [favorites.length && "favorites", isSmall(cfg.device) && "queue", (players_from !== "list" || players.length) && "speakers"].filter(Boolean);
+  const panels = [favorites.length && "favorites", isSmall(cfg.device) && "queue", ...(players_from !== "list" || players.length ? ["speakers", "modify"] : [])].filter(Boolean);
   const top = isSmall(cfg.device) ? `calc(${vh(POPUP_TOP)} - ${POPUP_FREE}px)` : undefined; // a small screen can't spare it
   const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, top, cards: [{ ...card, panel }] }));
   const stack = view.cards[0].cards;
@@ -2488,7 +2488,7 @@ const ENQUEUE = {
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
-const NOT_DONE = { wide: ["Couldn't add", "Couldn't remove"], small: ["Failed", "Failed"] }; // on a small screen, beside the button that says which
+const NOT_DONE = ["Couldn't add", "Couldn't remove"];
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
 // What a player is doing: a key of MUSIC_WORDS.
@@ -2584,8 +2584,11 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     ".pick .what { flex: none; font-weight: 400; }",
     `.join { ${f === FORMS.small ? "min-width: 44vh;" : "width: 100%;"} padding: 0 1.5vh; }`,
     `.level3 { display: grid; grid-template-columns: ${vh(f.touch * 1.2)} ${vh(f.read * 2.7)} ${vh(f.touch * 1.2)}; gap: ${inner}; align-items: center; text-align: center; white-space: nowrap; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
-    `.turnson { width: ${vh(f.touch * 2.4 + f.read * 2.7 + 2 * f.inner)}; text-align: center; }`,
-    `.note { align-self: center; padding: 0 ${vh(f.pad)}; }`,
+    // in Modify the name and state are beside one button, as wide as its longest words
+    `.row.member { grid-template-columns: minmax(0, 1fr) ${vh(f.read * 8.5)}; padding-left: ${vh(f.pad)}; }`,
+    ".member .join { min-width: 0; width: 100%; }",
+    ".member .words { min-width: 0; }",
+    `.member .name { ${line} font-weight: 600; }`,
     `.pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: ${inner}; }`,
     // favourites
     `.pager.kinds { grid-template-columns: ${vh(f.touch * 1.6)} minmax(0, 1fr) ${vh(f.touch * 1.6)}; text-align: center; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
@@ -2748,6 +2751,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (this._back && now >= this._back) this._back = this._ahead = 0;
     const online = this._hass.connected !== false, panel = this._config.panel;
     if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
+    if (panel === "modify") this._part("side", this._side, this._modify(players, online), (v) => this._drawModify(v));
     if (panel === "favorites" && this._config.favorites?.length) this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
     const again = panel && panel !== "queue" ? 0 : this._readQueue(real, online);
     if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
@@ -2888,28 +2892,36 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     for (const card of music.cards) card._update();
   }
 
+  // What both lists show of a speaker. `joins`: it can be added or removed.
+  _speaker({ entity, name }, members) {
+    const own = this._config.entity, kind = musicKind(this._stateOf(entity)), inGroup = members.includes(entity);
+    return { entity, name, kind, inGroup, joins: entity !== own && !this._isGroup(entity) && this._can(own, "group") && (inGroup || kind !== "unavailable") };
+  }
+  // The part of a list that fits.
+  _paged(items, online) {
+    const size = this._form.music.rows, last = Math.max(0, Math.floor((items.length - 1) / size) * size);
+    this._first = Math.min(this._first, last);
+    return { online, size, first: this._first, last, items: items.slice(this._first, this._first + size) };
+  }
+  _rows(v) {
+    const rows = this._el("div", "rows", "", this._side);
+    rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))`;
+    return rows;
+  }
+  _turn = (by) => () => { this._first += by; this._update(); };
+
+  // Speakers: which one the page controls, and how loud each is.
   _speakers(players, online) {
-    const own = this._config.entity, size = this._form.music.rows, members = this._members();
-    const items = players.map(({ entity, name }) => {
-      const s = this._stateOf(entity), kind = musicKind(s), change = this._changes.get(entity), inGroup = members.includes(entity);
-      return {
-        entity, name, kind, inGroup, picked: entity === this._entity, busy: !!change && !change.failed, add: change?.add, failed: !!change?.failed,
-        joins: entity !== own && !this._isGroup(entity) && this._can(own, "group") && (inGroup || kind !== "unavailable"),
-        volume: typeof s?.attributes.volume_level === "number" && this._can(entity, "volume") && kind !== "unavailable",
-      };
-    });
-    const pages = items.length > size;
-    if (this._can(own, "group")) items.push({ note: true });
-    const last = Math.floor((items.length - 1) / size) * size;
-    this._first = pages ? Math.min(this._first, last) : 0;
-    return { online, pages, size, first: this._first, last, items: pages ? items.slice(this._first, this._first + size) : items };
+    const own = this._config.entity, members = this._members(), list = players.map((x) => this._speaker(x, members)), change = list.some((x) => x.joins);
+    return this._paged(list.map(({ entity, name, kind }) => ({
+      entity, name, kind, picked: entity === this._entity, change: change && entity === own,
+      volume: typeof this._stateOf(entity)?.attributes.volume_level === "number" && this._can(entity, "volume") && kind !== "unavailable",
+    })), online);
   }
 
   _drawSpeakers(v) {
-    const rows = this._el("div", "rows", "", this._side);
-    rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))${v.pages ? "" : " auto"}`;
+    const rows = this._rows(v);
     for (const x of v.items) {
-      if (x.note) { this._el("div", "note", "Changes last until Music Assistant restarts or the group is saved.", rows).style.gridRow = v.pages ? "" : v.size + 1; continue; }
       const row = this._el("div", "row", "", rows), ready = v.online && x.kind !== "unavailable";
       row.dataset.entity = x.entity;
       const pick = this._button(row, "", "pick", ready, () => { if (!this._held) this._control(x.entity); });
@@ -2918,16 +2930,42 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       this._icon(pick.firstChild, x.picked ? "mdi:radiobox-marked" : "mdi:radiobox-blank");
       const words = this._el("span", "words", "", pick.firstChild);
       this._el("span", "name", x.name, words);
-      this._el("span", "what", x.failed ? NOT_DONE[this._small ? "small" : "wide"][x.add ? 0 : 1] : MUSIC_WORDS[x.kind], words);
-      if (x.joins) this._button(row, x.busy ? (x.add ? "Adding…" : "Removing…") : x.inGroup ? "Remove" : "Add", x.inGroup ? "join second" : "join", v.online && !x.busy, () => this._join(x.entity, !x.inGroup)).style.gridColumn = this._small ? 2 : 1;
+      this._el("span", "what", MUSIC_WORDS[x.kind], words);
+      if (x.change) this._button(row, "Modify", "join second", v.online, () => this._goTo(MUSIC_PANELS.modify.hash)).style.gridColumn = this._small ? 2 : 1;
       if (x.volume) { const box = this._el("div", "level3", "", row); box.style.gridColumn = this._small ? 3 : 2; this._volumeButtons(box, x.entity, ready, ""); }
-      else if (x.joins && x.kind === "off") this._el("div", "turnson", "Adding turns it on", row);
     }
-    if (!v.pages) return;
-    const pager = this._el("div", "pager", "", this._side), go = (by) => () => { this._first += by; this._update(); };
-    this._button(pager, "Back", "second", v.first > 0, go(-v.size));
+    if (!v.last) return;
+    const pager = this._el("div", "pager", "", this._side);
+    this._button(pager, "Back", "second", v.first > 0, this._turn(-v.size));
     this._el("div", "", `${v.first / v.size + 1} of ${v.last / v.size + 1}`, pager);
-    this._button(pager, "Next", "second", v.first < v.last, go(v.size));
+    this._button(pager, "Next", "second", v.first < v.last, this._turn(v.size));
+  }
+
+  // Modify: the speakers that can be added to or removed from the display's own player.
+  _modify(players, online) {
+    const members = this._members();
+    return this._paged(players.map((x) => this._speaker(x, members)).filter((x) => x.joins).map(({ entity, name, kind, inGroup }) => {
+      const change = this._changes.get(entity);
+      return { entity, name, kind, inGroup, busy: !!change && !change.failed, add: change?.add, failed: !!change?.failed };
+    }), online);
+  }
+
+  _drawModify(v) {
+    if (v.items.length) {
+      const rows = this._rows(v);
+      for (const x of v.items) {
+        const row = this._el("div", "row member", "", rows), words = this._el("div", "words", "", row);
+        row.dataset.entity = x.entity;
+        this._el("div", "name", x.name, words);
+        this._el("div", "what", x.failed ? NOT_DONE[x.add ? 0 : 1] : MUSIC_WORDS[x.kind], words);
+        const word = x.busy ? (x.add ? "Adding…" : "Removing…") : x.inGroup ? "Remove" : x.kind === "off" ? "Add & Turn On" : "Add";
+        this._button(row, word, x.inGroup ? "join second" : "join", v.online && !x.busy, () => this._join(x.entity, !x.inGroup));
+      }
+    } else this._el("div", "", "No speakers to add or remove", this._el("div", "empty", "", this._side));
+    const bottom = v.last ? this._el("div", "pager kinds", "", this._side) : this._side;
+    if (v.last) this._iconButton(bottom, "mdi:chevron-left", "Previous speakers", "second", v.first > 0, this._turn(-v.size));
+    this._button(bottom, "Back", "second", true, () => this._goTo(MUSIC_PANELS.speakers.hash));
+    if (v.last) this._iconButton(bottom, "mdi:chevron-right", "More speakers", "second", v.first < v.last, this._turn(v.size));
   }
 
   // Music Assistant says "done" even when it skipped a speaker, so only the group's own list tells (see _update). A speaker is removed by

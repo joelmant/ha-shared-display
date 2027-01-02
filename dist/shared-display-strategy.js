@@ -2456,13 +2456,14 @@ customElements.define("shared-display-timer-card", SharedDisplayTimerCard);
 /* ---- The Music page: our own card for a Music Assistant player. Everything goes through Home Assistant, the cover included ---- */
 
 // The pop-ups opened from the buttons at the top of the page. Each has its own address, so it can also be opened by one.
-const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" } };
+const MUSIC_PANELS = { favorites: { hash: "#music-favourites", name: "Favourites", icon: "mdi:heart" }, queue: { hash: "#music-queue", name: "Queue", icon: "mdi:playlist-music" }, speakers: { hash: "#music-speakers", name: "Speakers", icon: "mdi:speaker-multiple" } };
 
 function musicView(cfg, base) {
   const { entity, players_from, area, players, favorites, replace_queue, picture_hosts } = cfg.pages.music, f = formOf(cfg.device), pal = cfg.palette || DEFAULT_PALETTE;
   const card = { type: "custom:shared-display-music-card", entity, players_from, area, players, favorites, replace_queue, picture_hosts, device: cfg.device, palette: cfg.palette, no_navbar: !!cfg.navbar.hide };
   const view = fullScreenView(cfg, base, { path: PAGE_META.music.path, title: PAGE_META.music.label, card });
-  const panels = [favorites.length && "favorites", (players_from !== "list" || players.length) && "speakers"].filter(Boolean);
+  // a tablet has room for the queue on the page itself
+  const panels = [favorites.length && "favorites", isSmall(cfg.device) && "queue", (players_from !== "list" || players.length) && "speakers"].filter(Boolean);
   const top = isSmall(cfg.device) ? `calc(${vh(POPUP_TOP)} - ${POPUP_FREE}px)` : undefined; // a small screen can't spare it
   const popups = panels.map((panel) => popupCard(f, pal, climateColors(pal), { ...MUSIC_PANELS[panel], width: f.music.popup, top, cards: [{ ...card, panel }] }));
   const stack = view.cards[0].cards;
@@ -2477,6 +2478,7 @@ const MUSIC_WAIT_MS = 15000; // how long a player may take to start or to join: 
 const SAID_MS = 10000; // how long "Couldn't add" stays
 const VOLUME_MS = 2500; // how long the volume just chosen is shown before the player's own counts again
 const HOLD_MS = 500;
+const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
 const NOT_DONE = { wide: ["Couldn't add", "Couldn't remove"], small: ["Failed", "Failed"] }; // on a small screen, beside the button that says which
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
@@ -2487,6 +2489,12 @@ export const musicKind = (state) =>
 export const musicArt = (state) => {
   const a = state?.attributes || {};
   return [a.entity_picture_local, a.entity_picture].find((url) => typeof url === "string" && url.startsWith("/api/")) || "";
+};
+// What the page shows: "queue" with more than one song to go through, "radio" for a station on its own, or "single" for everything else.
+export const musicMode = (state, queue) => {
+  const a = state?.attributes || {};
+  if (a.active_queue && queue?.total > 1) return "queue";
+  return /:\/\/radio\//.test(a.media_content_id) ? "radio" : "single"; // Home Assistant calls a station "music" too, so only its address tells
 };
 const webOrigin = (url) => {
   try {
@@ -2543,8 +2551,15 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     "button span { display: flex; }",
     ".state { flex: none; }",
     ".unavailable .art { opacity: 0.4; }",
+    // with a queue on a tablet: what is playing on the left, the queue on the right
+    `.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: ${vh(f.gap)}; }`,
+    ".main.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
+    `.split .now { display: flex; flex-direction: column; align-items: stretch; gap: ${inner}; }`,
+    ".split .art { flex: 1; min-height: 0; width: auto; aspect-ratio: 1; align-self: center; }",
+    `.split .title { ${size(m.title * 0.7)} }`,
+    `.split .controls button { height: ${vh(m.button * 0.85)}; }`, // leaves the cover more room
     `.small .now { padding: ${inner}; }`,
-    ".bar[hidden] { display: none; }",
+    ".bar[hidden], .side[hidden] { display: none; }",
     `.bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: ${inner}; }`,
     `.side { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: ${inner}; ${size(f.read)} line-height: 1.2; }`,
     `.rows { flex: 1; min-height: 0; display: grid; gap: ${inner}; }`,
@@ -2565,6 +2580,7 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: ${inner}; }`,
     // favourites
     `.pager.kinds { grid-template-columns: ${vh(f.touch * 1.6)} minmax(0, 1fr) ${vh(f.touch * 1.6)}; text-align: center; --mdc-icon-size: ${vh(f.mediaIcon)}; }`,
+    `.kinds > div { align-self: stretch; display: grid; place-items: center; white-space: nowrap; border-radius: ${BLOCK_RADIUS}; background: ${panelBg(pal)}; }`,
     `.kinds span { align-items: center; gap: ${inner}; }`,
     `.item { height: 100%; min-height: 0; padding: 1.2vh; background: ${panelBg(pal)}; color: ${pal.text}; justify-content: flex-start; text-align: left; }`,
     `.item::after { background: ${pal.text} !important; }`,
@@ -2575,6 +2591,9 @@ const musicCardCss = (pal, f, noNavbar, panel) => {
     `.item .name, .item .sub { display: block; ${line} }`,
     ".item .sub { font-weight: 400; }",
     ".item .name:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }",
+    `.entry { box-sizing: border-box; min-width: 0; display: flex; align-items: center; border-radius: ${BLOCK_RADIUS}; overflow: hidden; font-weight: 600; }`, // a song in the queue isn't a button
+    ".entry span:not(.name, .sub) { display: flex; }",
+    `.entry.current { box-shadow: inset 1vh 0 ${pal.accent}; }`,
     // one that can't be tapped is dimmed, but not the words that say why
     ":is(.item, .pick):disabled span { opacity: 1; }",
     ":is(.item, .pick):disabled :is(.name, .cover, ha-icon) { opacity: 0.6; }",
@@ -2595,7 +2614,9 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (config.panel) this._side = this._el("div", "side", "", page);
     else {
       this._bar = this._el("div", "bar", "", page);
-      this._now = this._el("div", "now", "", page);
+      this._main = this._el("div", "main", "", page);
+      this._now = this._el("div", "now", "", this._main);
+      if (!this._small) this._side = this._el("div", "side", "", this._main);
     }
     this._holdFor(page);
     this._reset();
@@ -2615,6 +2636,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._kind = 0; // which of the chosen kinds of favourites is shown, and from which one on
     this._from = 0;
     this._library = new Map(); // "kind from": { items, more } or { failed }, read again each time the page opens
+    this._queue = { entity: "", data: null }; // see _readQueue
+    this._ahead = 0; // how many songs after the current one the part of the queue shown starts
     this._tapped = null; // { uri, words, busy, until }, what happened to the favourite just tapped
     this._until = 0;
     this._failed = false;
@@ -2703,20 +2726,25 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const online = this._hass.connected !== false, panel = this._config.panel;
     if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
     if (panel === "favorites" && this._config.favorites?.length) this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
+    const again = panel && panel !== "queue" ? 0 : this._readQueue(real, online);
+    if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     if (!panel) this._updatePage(players, online, real);
     this._writeVolumes();
-    const next = [this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    const next = [again, this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
   _updatePage(players, online, real) {
-    const s = this._state, a = s?.attributes || {};
-    this._part("bar", this._bar, [this._config.favorites?.length && "favorites", players.length && "speakers"].filter(Boolean), (v) => this._drawBar(v));
+    const s = this._state, a = s?.attributes || {}, mode = musicMode(s, this._queue.data), split = mode === "queue" && !this._small;
+    this._main.classList.toggle("split", split);
+    if (this._side) this._side.hidden = !split;
+    if (split) this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
+    this._part("bar", this._bar, [this._config.favorites?.length && "favorites", mode === "queue" && this._small && "queue", players.length && "speakers"].filter(Boolean), (v) => this._drawBar(v));
     const kind = this._until ? "starting" : real;
     // Music Assistant ends a pause after about 30 seconds and then says "idle", but keeps the track: Play goes on with it
     const empty = this._empty(this._entity), current = ["playing", "paused", "starting"].includes(real) || (real === "idle" && !empty && !this._failed) || (this._until && a.media_title);
     this._part("now", this._now, {
-      kind, online, failed: this._failed, empty, whole: this._wholeGroup(),
+      kind, mode, online, failed: this._failed, empty, whole: this._wholeGroup(),
       name: players.find((x) => x.entity === this._entity)?.name || a.friendly_name || this._entity,
       title: current ? a.media_title || "" : "", artist: current ? a.media_artist || "" : "", art: current ? musicArt(s) : "",
       can: a.supported_features || 0, volume: typeof a.volume_level === "number",
@@ -2742,13 +2770,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
   _drawNow(v) {
     const box = this._now, art = this._el("div", "art", "", box), info = this._el("div", "info", "", box);
     box.className = `now ${v.kind}`;
-    const noArt = () => { art.textContent = ""; this._icon(art, "mdi:music"); };
-    if (v.art) {
-      const img = this._el("img", "", "", art);
-      img.alt = "";
-      img.addEventListener("error", noArt);
-      img.src = v.art;
-    } else noArt();
+    this._cover(art, v.art, v.mode === "radio" ? "mdi:radio" : "mdi:music");
     const who = this._el("div", "who", "", info);
     this._el("span", "name", v.name, who);
     this._el("span", "state", ` · ${MUSIC_WORDS[v.kind]}`, who);
@@ -2758,7 +2780,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       if (v.whole) this._el("div", "whole", "Controls the whole group", info);
     }
     const entity = this._entity, can = (what) => !!(v.can & CAN[what]), run = (service) => () => this._call("media_player", service, entity);
-    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty;
+    const ready = v.online && v.kind !== "unavailable", on = ready && v.kind !== "off" && !v.empty && v.mode !== "radio"; // a station has nothing to skip to
     const controls = this._el("div", "controls", "", info);
     this._iconButton(controls, "mdi:skip-previous", "Previous", "second", on && can("previous"), run("media_previous_track"));
     if (v.kind === "playing") {
@@ -2767,6 +2789,25 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     } else this._iconButton(controls, "mdi:play", "Play", "", ready && !v.empty && v.kind !== "starting" && can("play"), () => this._play());
     this._iconButton(controls, "mdi:skip-next", "Next", "second", on && can("next"), run("media_next_track"));
     if (v.volume && can("volume")) this._volumeButtons(this._el("div", "volume", "", info), entity, ready, "Volume ");
+  }
+
+  // A cover, or the icon when there is none or it can't be loaded.
+  _cover(box, art, icon) {
+    const noArt = () => { box.textContent = ""; this._icon(box, icon); };
+    if (!art) return noArt();
+    const img = this._el("img", "", "", box);
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.addEventListener("error", noArt);
+    img.src = art;
+  }
+
+  // A favourite or a song in the queue: its cover, its name and a line under it.
+  _lines(box, { name, art }, icon, sub) {
+    this._cover(this._el("span", "cover", "", box), art, icon);
+    const lines = this._el("span", "lines", "", box);
+    this._el("span", "name", name, lines);
+    if (sub) this._el("span", "sub", sub, lines);
   }
 
   _volumeButtons(box, entity, ready, word) {
@@ -2874,6 +2915,64 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (!done && this._changes.get(entity) === change) { Object.assign(change, { failed: true, until: Date.now() + SAID_MS }); this._update(); }
   }
 
+  /* -- The queue, to look at: Home Assistant can't jump to a song in it, move it or remove it -- */
+
+  // Reads the queue once when the page or pop-up opens, when another player is chosen and when something was added here. While music plays or
+  // is paused also when the song changes and every 30 seconds; otherwise what was read last stays. Gives the time of the next read.
+  _readQueue(real, online) {
+    const entity = this._entity, a = this._state?.attributes || {}, now = Date.now(), song = `${a.active_queue} ${a.media_content_id} ${a.media_title}`;
+    if (this._queue.entity !== entity) { this._queue = { entity, data: null, due: true }; this._ahead = 0; }
+    const q = this._queue, turned = q.data && this._ahead !== q.data.ahead, live = real === "playing" || real === "starting" || (real === "paused" && q.data?.total > 1);
+    if (!a.active_queue) { q.data = null; return 0; } // nothing, or something that doesn't come from Music Assistant's queue
+    if (online && !q.busy && (q.due || turned || (live && (q.song !== song || now >= q.next)))) {
+      // just after a change of song the queue can still be on the one before, so it is read once more
+      q.check = q.song !== song && live;
+      Object.assign(q, { busy: true, due: false, song });
+      this._loadQueue(q, entity);
+    }
+    return live && !q.busy && online ? q.next : 0;
+  }
+
+  async _loadQueue(q, entity) {
+    const limit = this._side ? this._form.music.items : 0, ahead = this._ahead, hass = this._hass; // a small screen's page only needs to know how long it is
+    const read = async (offset) => (await hass.callService("music_assistant", "get_queue", { limit, offset }, { entity_id: entity }, false, true)).response[entity];
+    let soon = false;
+    try {
+      let at = q.data?.index || 0, x = await read(at + ahead);
+      if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
+      const songs = (x.queue_items || []).map(({ name, media_item: m }) => ({ name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
+      const title = this._stateOf(entity)?.attributes.media_title;
+      soon = q.check && !!title && !String(x.current_item?.name || title).includes(title);
+      q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs };
+      if (limit && ahead && !songs.length) this._ahead = 0; // it became shorter
+    } catch (e) {
+      console.warn("Shared Display: the queue could not be read", e);
+      if (this._queue === q) this._ahead = q.data?.ahead || 0;
+    }
+    if (this._queue !== q) return; // the page was closed or another player chosen meanwhile
+    Object.assign(q, { busy: false, check: false, next: Date.now() + (soon ? 3000 : QUEUE_MS) });
+    this._update();
+  }
+
+  _songs(real, online) {
+    const d = this._queue.data, size = this._form.music.items;
+    return d && d.total > 1 ? { ...d, size, online, playing: real === "playing", more: d.index + d.ahead + size < d.total } : { none: true, loading: !!this._queue.busy };
+  }
+
+  _drawQueue(v) {
+    if (v.none) { this._el("div", "", v.loading ? "Loading…" : "No queue", this._el("div", "empty", "", this._side)); return; }
+    const top = this._el("div", "pager kinds", "", this._side), go = (by) => () => { this._ahead = Math.max(0, this._ahead + by); this._update(); };
+    this._iconButton(top, "mdi:chevron-left", "Back", "second", v.online && v.ahead > 0, go(-v.size));
+    this._el("div", "", `Song ${v.index + 1} of ${v.total}`, top);
+    this._iconButton(top, "mdi:chevron-right", "Next", "second", v.online && v.more, go(v.size));
+    const rows = this._el("div", "rows", "", this._side);
+    rows.style.gridTemplateRows = `repeat(${v.size}, minmax(0, 1fr))`;
+    v.songs.forEach((x, i) => {
+      const current = !v.ahead && !i, state = v.playing ? "Playing now" : "Paused";
+      this._lines(this._el("span", "", "", this._el("div", current ? "item entry current" : "item entry", "", rows)), x, "mdi:music", current ? [state, x.by].filter(Boolean).join(" · ") : x.by);
+    });
+  }
+
   /* -- Favourites: those of the Music Assistant account Home Assistant uses -- */
 
   _favorites(ready) {
@@ -2923,18 +3022,8 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const rows = this._el("div", "rows", "", this._side);
     rows.style.gridTemplateRows = `repeat(${size}, minmax(0, 1fr))`;
     for (const x of page.items) {
-      const item = this._button(rows, "", "item", v.ready, () => this._playFavorite(x.uri, v.kind)), cover = this._el("span", "cover", "", item.firstChild);
-      const noArt = () => { cover.textContent = ""; this._icon(cover, icon); };
-      if (x.art) {
-        const img = this._el("img", "", "", cover);
-        img.alt = "";
-        img.referrerPolicy = "no-referrer";
-        img.addEventListener("error", noArt);
-        img.src = x.art;
-      } else noArt();
-      const lines = this._el("span", "lines", "", item.firstChild), sub = v.tapped?.uri === x.uri ? v.tapped.words : v.alone ? "Plays here alone" : x.by;
-      this._el("span", "name", x.name, lines);
-      if (sub) this._el("span", "sub", sub, lines);
+      const item = this._button(rows, "", "item", v.ready, () => this._playFavorite(x.uri, v.kind));
+      this._lines(item.firstChild, x, icon, v.tapped?.uri === x.uri ? v.tapped.words : v.alone ? "Plays here alone" : x.by);
     }
   }
 
@@ -2945,6 +3034,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const tapped = (this._tapped = { uri, busy: true, words: replace ? "Starting…" : "Adding…", until: Date.now() + MUSIC_WAIT_MS });
     this._update();
     const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: replace ? "replace" : "add" });
+    if (done) for (const card of music.cards) { card._queue.due = true; card._update(); }
     if (this._library !== library || this._tapped !== tapped) return;
     const words = !done ? (replace ? "Couldn't play" : "Couldn't add") : replace ? "" : musicKind(this._stateOf(entity)) === "playing" ? "Added to the queue" : "Added. Press Play";
     this._tapped = words ? { uri, words, until: Date.now() + SAID_MS } : null;

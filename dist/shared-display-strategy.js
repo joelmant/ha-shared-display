@@ -3244,8 +3244,10 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       let at = q.data?.index || 0, x = await read(at + ahead);
       if (limit && (x.current_index || 0) !== at) x = await read((at = x.current_index || 0) + ahead);
       const songs = (x.queue_items || []).map(({ name, media_item: m, queue_item_id: id }) => ({ id, name: String(m?.name || name || ""), by: (Array.isArray(m?.artists) ? m.artists : []).map((y) => y?.name).filter(Boolean).join(", "), art: favoriteArt(m?.image || m?.album?.image, this._config.picture_hosts) }));
-      // Repeat takes the songs that Autoplay added out of the queue. If only the current one is left, its list stays until another song plays
-      const last = q.data, id = x.current_item?.queue_item_id, kept = x.items === 1 && !!id && last?.id === id && (last.total > 1 || last.kept);
+      // Repeat takes the songs that Autoplay added out of the queue. If only the current one is left, its list stays until another song plays.
+      // Not when Autoplay itself was turned off. Its switch also says off while repeat is on, so both are looked at
+      const ended = this._stateOf(this._autoplay)?.state === "off" && this._state?.attributes.repeat === "off";
+      const last = q.data, id = x.current_item?.queue_item_id, kept = !ended && x.items === 1 && !!id && last?.id === id && (last.total > 1 || last.kept);
       q.data = { total: x.items || 0, index: x.current_index || 0, ahead, songs, id, kept };
       if (limit && ahead && !songs.length) this._ahead = 0; // it became shorter
     } catch (e) {

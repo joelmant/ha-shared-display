@@ -2487,6 +2487,7 @@ const ENQUEUE = {
   replace: ["Replace the queue", "mdi:playlist-remove", "Tap: replace the queue"],
 };
 const QUEUE_MS = 30000; // how often the queue is read again, for songs added elsewhere
+const AHEAD_MS = 30000; // how long after the last tap the queue goes back to the current song
 const NOT_DONE = { wide: ["Couldn't add", "Couldn't remove"], small: ["Failed", "Failed"] }; // on a small screen, beside the button that says which
 const MUSIC_WORDS = { playing: "Playing", starting: "Starting…", paused: "Paused", idle: "Idle", off: "Off", unavailable: "Unavailable" };
 
@@ -2657,6 +2658,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     this._library = new Map(); // "kind from": { items, more } or { failed }, read again each time the page opens
     this._queue = { entity: "", data: null }; // see _readQueue
     this._ahead = 0; // how many songs after the current one the part of the queue shown starts
+    this._back = 0; // when it goes back to the current song
     this._menu = null; // the favourite whose menu is open
     this._tapped = null; // { uri, words, busy, until }, what happened to the favourite just tapped
     this._until = 0;
@@ -2743,6 +2745,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
       else if (now >= c.until) Object.assign(c, { failed: true, until: now + SAID_MS });
     }
     if (this._tapped && now >= this._tapped.until) this._tapped = null;
+    if (this._back && now >= this._back) this._back = this._ahead = 0;
     const online = this._hass.connected !== false, panel = this._config.panel;
     if (panel === "speakers") this._part("side", this._side, this._speakers(players, online), (v) => this._drawSpeakers(v));
     if (panel === "favorites" && this._config.favorites?.length) this._part("side", this._side, this._favorites(online && real !== "unavailable" && !this._empty(this._entity)), (v) => this._drawFavorites(v));
@@ -2750,7 +2753,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     if (panel === "queue") this._part("side", this._side, this._songs(real, online), (v) => this._drawQueue(v));
     if (!panel) this._updatePage(players, online, real);
     this._writeVolumes();
-    const next = [again, this._until, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
+    const next = [again, this._until, this._back, this._tapped?.until, ...[...this._volumes.values(), ...this._changes.values()].map((x) => x.until)].filter(Boolean);
     if (next.length) this._tick = setTimeout(() => this._update(), Math.max(50, Math.min(...next) - now + 20));
   }
 
@@ -2779,12 +2782,15 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     draw(view);
   }
 
+  // Opens a pop-up by its address; "" closes the one that is open.
+  _goTo(hash) {
+    history.pushState(null, "", location.pathname + location.search + hash);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); // how Home Assistant says so itself
+  }
+
   _drawBar(panels) {
     this._bar.hidden = !panels.length;
-    for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => {
-      history.pushState(null, "", MUSIC_PANELS[panel].hash);
-      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); // how Home Assistant says so itself
-    });
+    for (const panel of panels) this._button(this._bar, MUSIC_PANELS[panel].name, "second", true, () => this._goTo(MUSIC_PANELS[panel].hash));
   }
 
   _drawNow(v) {
@@ -2981,7 +2987,7 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
 
   _drawQueue(v) {
     if (v.none) { this._el("div", "", v.loading ? "Loading…" : "No queue", this._el("div", "empty", "", this._side)); return; }
-    const top = this._el("div", "pager kinds", "", this._side), go = (by) => () => { this._ahead = Math.max(0, this._ahead + by); this._update(); };
+    const top = this._el("div", "pager kinds", "", this._side), go = (by) => () => { this._ahead = Math.max(0, this._ahead + by); this._back = this._ahead ? Date.now() + AHEAD_MS : 0; this._update(); };
     this._iconButton(top, "mdi:chevron-left", "Back", "second", v.online && v.ahead > 0, go(-v.size));
     this._el("div", "", `Song ${v.index + 1} of ${v.total}`, top);
     this._iconButton(top, "mdi:chevron-right", "Next", "second", v.online && v.more, go(v.size));
@@ -3075,9 +3081,10 @@ class SharedDisplayMusicCard extends SharedDisplayCard {
     const done = await this._call("music_assistant", "play_media", entity, { media_id: uri, media_type: kind, enqueue: option });
     if (done) for (const card of music.cards) { card._queue.due = true; card._update(); }
     if (this._library !== library || this._tapped !== tapped) return;
+    if (done && starts) return this._goTo(""); // the music is on: back to what is playing
     const added = musicKind(this._stateOf(entity)) !== "playing" ? "Added. Press Play" : option === "next" ? "Plays next" : "Added to the queue";
-    const words = !done ? (starts ? "Couldn't play" : "Couldn't add") : starts ? "" : added;
-    this._tapped = words ? { uri, words, until: Date.now() + SAID_MS } : null;
+    const words = done ? added : starts ? "Couldn't play" : "Couldn't add";
+    this._tapped = { uri, words, until: Date.now() + SAID_MS };
     this._update();
   }
 }

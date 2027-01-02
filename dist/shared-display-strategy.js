@@ -151,7 +151,7 @@ const DEFAULT_CONFIG = {
     // name }), area (the Music Assistant players in that area) or all.
     // favorites: the kinds shown, in this order; replace_queue: a favourite starts at once in place of the queue, or is added to its end;
     // picture_hosts: the addresses favourites' covers may be loaded from. Any other cover is an icon.
-    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "radio", "album"], replace_queue: true, picture_hosts: [] },
+    music: { enabled: false, entity: "", players_from: "list", area: "", players: [], favorites: ["playlist", "track", "radio", "album"], replace_queue: true, picture_hosts: [] },
     shopping: { enabled: false, entity: "", hide_completed: true },
     lights: { entities: [] }, // the Lights page, opened by the navbar's light button (light_action: "page"): each { entity, name, icon }
   },
@@ -340,7 +340,7 @@ export function normaliseConfig(raw) {
   return cfg;
 }
 
-const FAVORITES = { playlist: ["Playlists", "mdi:playlist-music"], radio: ["Radio", "mdi:radio"], album: ["Albums", "mdi:album"], artist: ["Artists", "mdi:account-music"], track: ["Tracks", "mdi:music-note"] };
+const FAVORITES = { playlist: ["Playlists", "mdi:playlist-music"], radio: ["Radio", "mdi:radio"], album: ["Albums", "mdi:album"], artist: ["Artists", "mdi:account-music"], track: ["Songs", "mdi:music-note"] };
 const PLAYERS_FROM = { list: "Players I choose", area: "All players in an area", all: "All Music Assistant players" };
 function cleanMusic(m, from) {
   if (!Object.hasOwn(PLAYERS_FROM, m.players_from)) m.players_from = from;
